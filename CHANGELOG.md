@@ -10,6 +10,33 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-04
+
+A fix release for installations set up after 4.5.0 shipped: a dependency released the same
+day made the web interface answer every request with HTTP 500. Nothing in the appliance
+itself changed, and no config needs editing.
+
+### Highlights
+- **Fresh installations answer again** (#60): opentelemetry-api 1.46.0, released hours after
+  4.5.0, broke every request in current FastAPI versions. The appliance now stays below it.
+
+### Fixed
+- **Every HTTP request failed with 500 on installations resolved after 2026-12-04 17:20 UTC**
+  (#60). FastAPI 0.163 and later depend on `opentelemetry-api`. Its 1.46.0 release moved the
+  logs API to `opentelemetry.logs`, so FastAPI no longer recognises the unconfigured default
+  provider and takes its request-logging path on every request; there it calls
+  `get_logger()` positionally, which 1.46.0 made keyword-only, and the request fails with
+  `TypeError: get_logger() takes 1 positional argument`. The service itself keeps running,
+  but the dashboard, the API and the update upload are unreachable. `pyproject.toml` now
+  caps `opentelemetry-api` below 1.46 until FastAPI handles it.
+  - Affected: new LXC installations and anything else that resolved its dependencies after
+    the release. Not affected: in-app updates from 4.4.0 (they keep the installed FastAPI)
+    and the 4.5.0 Docker image, which was built before 1.46.0 existed.
+  - An affected installation cannot use the update upload. Update it through the install
+    script, or run `/opt/pve-usv/venv/bin/pip install 'opentelemetry-api<1.46'` in the
+    container and `systemctl restart pve-usv`. Any later update reinstalls the package and
+    keeps the cap.
+
 ## [4.5.0] - 2026-12-04
 
 A release about seeing what the appliance decides — before an outage, while it happens and
@@ -1574,6 +1601,7 @@ keep working).
   next save.
 
 [Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.5.0...HEAD
+[4.5.1]: https://github.com/ffind-dev/pve-ups/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/ffind-dev/pve-ups/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/ffind-dev/pve-ups/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/ffind-dev/pve-ups/compare/v4.2.0...v4.3.0

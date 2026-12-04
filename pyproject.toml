@@ -20,6 +20,13 @@ classifiers = [
 
 dependencies = [
     "fastapi>=0.110",
+    # fastapi >= 0.163 depends on opentelemetry-api. With 1.46.0 it enters its request-logging
+    # path on every request although nothing is configured (its check for the unconfigured
+    # provider misses the move to opentelemetry.logs) and then calls get_logger()
+    # positionally, which 1.46.0 made keyword-only: every request fails with HTTP 500
+    # (#60, fastapi#16871). No floor: older fastapi does not use it at all. Lift the cap
+    # once fastapi handles opentelemetry-api 1.46.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.29",
     "httpx>=0.27",
     "pysnmp>=6.2",            # lextudio fork, async SNMP v1/v2c/v3
