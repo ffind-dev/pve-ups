@@ -10,6 +10,161 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-04
+
+A release about seeing what the appliance decides — before an outage, while it happens and
+afterwards — and about one decision it got wrong. Site failover no longer leaves a node
+running without quorum. An outage can be simulated on the dashboard and every real one
+replayed from the history. Every event carries a fixed code that the manuals explain, and
+e-mail is back as a notification target that never touches the shutdown path.
+
+New settings: e-mail targets under `notifications.email` (none by default). `events.db`
+and `history.db` gain columns in place, and the outage recordings live in a new `trace.db`
+next to them. No existing config needs editing.
+
+### Highlights
+- **Site failover keeps the cluster quorate** (#57): a partial outage is only allowed while
+  the nodes left running hold corosync quorum and the Ceph monitor majority. Otherwise the
+  rest is prepared and shut down as a whole instead of being fenced.
+- **Simulate an outage** in a tab of its own and **replay a real one** from the history
+  (#58, #59). Both use the same decision code as a real outage, play step by step in the
+  power-feed diagram, and say why each host goes down or stays up.
+- **Fixed event codes** on every event and notification, each explained in a new event
+  reference in the manual, and filterable in the event log.
+- **E-mail notifications** that never cost battery time (#46). Also: times shown in the
+  appliance's time zone as `2026-12-04 08:29:13` (#55), and the NUT input voltage in the
+  dashboard and history (#52).
+
+### Added
+- **Simulate an outage** ([#58]), in a new "Simulation" tab between History and Settings.
+  The simulation runs the real engine, not a model of it: a sandboxed second copy of the
+  engine is built from the configuration and driven poll by poll, so every trigger, stage,
+  cluster preparation and site-failover decision comes from the same code as in a real
+  outage.
+  - Interactive and time-driven: start the clock (10×, 60×, 300×, "next event", +1/+5
+    min) and switch each UPS between mains, on battery, battery low and unreachable at
+    any moment. For example, on battery first and unreachable two minutes later.
+  - The power-feed diagram shows each moment, with cut lines, numbered stages and cluster
+    chips. The run's events appear exactly as the event log would write them, with their
+    codes. "Why each host" gives the result and the reason, and warnings flag a run that
+    takes down the appliance's own node or leaves a cluster without quorum.
+  - It runs armed, whatever dry-run says. Shutdowns are answered as accepted and the
+    cluster preparation as successful, and the cluster is the one the last self-test saw.
+    A UPS on battery drains linearly from the runtime it reports now. Nothing is sent,
+    logged or notified.
+  - The engine now reaches the outside world only through `EngineIO` (shutdown, cluster
+    API, notifications, event log), and simulated time and a silenced log apply only to
+    the simulation's own task. A test guards both, and a differential test runs the same
+    outage through the live engine and the simulation.
+  - A simulation never competes with a real outage. It hands the event loop back to the
+    real engine after every step and is bounded to a few seconds of wall-clock time per
+    request. While a real outage is being handled, a new simulation is refused (HTTP 409)
+    until mains are back. A real outage that begins while a simulation step is running ends
+    that step at the next simulated poll, and the simulation with it.
+  - "Start over" begins again at once; "End simulation" returns to the start.
+  - Endpoints: `POST /api/sim/start`, `/api/sim/{id}/ups`, `/api/sim/{id}/advance`,
+    `DELETE /api/sim/{id}`, and `POST /api/test/simulate` for one scenario played to its
+    end.
+- **Replay of a real outage** ([#59]). Every outage is recorded with its topology as it was
+  at the start (ids, names and feeds; no URLs or secrets), every event with its code, and the
+  UPS, host and cluster states whenever they change. "▶ Replay" in the history's outage
+  table plays the recording back in the simulation's player, with real clock times and
+  timings such as how long the shutdown command took. "Export recording (JSON)" downloads the
+  recording.
+  - The recording is written in the background to `trace.db` next to the history, and is
+    kept and cleared with the history. It is only recorded while the history is on.
+  - Right before the appliance's own host goes down, what is still queued is flushed, with
+    a wait of at most one second.
+  - After a restart the recording notes it and closes the outage once mains are back.
+- **E-mail notifications are back** ([#46]), as a target next to the webhooks rather than
+  on the shutdown path where SMTP sat before 3.0.0. Each target has its own server, port,
+  encryption (STARTTLS, TLS or none) with certificate verification on by default, an
+  optional login, a sender and several recipients. Each target also has the same level
+  filter and configuration-hint switch as the webhooks, plus a "Send test mail" button. The
+  password is masked and kept like every other secret.
+  - `notify()` only queues a mail. A background worker sends it on a thread of its own and
+    retries three times over about 12 minutes, so an unreachable or crawling mail server
+    never costs battery time. It also never occupies the shared thread pool that resolves
+    the host names of shutdown requests.
+  - The first failure of a series is logged as event 5021 and marked on the card. Both
+    name the SMTP code and the kind of failure, never the server's own words, an address
+    or anything from the login, because `/api/status` is public. "Send test mail" also
+    shows the server's reply.
+  - Queued mails follow the saved settings: a target that is deleted or switched off gets
+    nothing more, and a retry uses a corrected password. A mail states when the event
+    happened, not when it was finally sent. A mail that the server accepted for some of
+    its recipients is not sent again. Recipients may carry a display name
+    (`Ops <ops@example.com>`).
+  - The settings live under `notifications.email`. The legacy `smtp` block of 2.x
+    configs is still ignored.
+- **Input voltage from NUT** ([#52]). A NUT device that reports `input.voltage` shows it
+  on its dashboard card next to `input.voltage.nominal`, and the history gains a voltage
+  panel (lowest value per point, so a sag stays visible). The card also shows the result of
+  the UPS's own battery test (`ups.test.result`). All three are informational, and no
+  trigger reads them. SNMP cards do not deliver the voltage yet: one more object in the
+  standard GET is one more reason for a v1 or non-conforming agent to refuse the whole
+  poll, and a refused poll is an unreachable UPS.
+  - A communication loss that can end in a shutdown ("shutdown on prolonged communication
+    loss") is recorded from its first silent poll, not only from the trigger.
+
+- **Fixed event codes.** Every entry in the event log and every notification carries a
+  four-digit code that stays the same across releases and is never reused, for example 1001
+  "UPS on battery", 2001 "shutdown sent" or 3203 "the rest would lose quorum". The codes are
+  grouped by range: 1xxx UPS and power, 2xxx hosts and the shutdown, 30xx/31xx/32xx cluster
+  preparation, checks and site failover, 4xxx self-test and configuration, 5xxx the
+  appliance. Both manuals gain an event reference that explains every code and says what to
+  do. In the event log the code links straight to its entry, and a new filter matches the
+  code (a prefix such as `32` finds every site-failover event), the text, and the UPS, host
+  or cluster.
+  - Webhooks carry the code as well: `event_code` in the JSON format, `{{event_code}}` in
+    custom templates, and an "Event" line in every other format.
+  - Events also store structured parameters (UPS, host or cluster id) for filtering.
+  - Subject lines stay as they were, in English, so existing filters on the text keep
+    working.
+
+### Changed
+- The history and the outage recording write on threads of their own. A hanging disk can
+  no longer hold threads of the shared pool, which also resolves the host names of
+  shutdown requests and SNMP agents.
+- `history.db` gains an `input_voltage` column, added in place on the first start. The
+  CSV export appends it as the last column.
+- `events.db` gains the columns `code` and `params`, added in place on the first start;
+  earlier entries keep no code. `/api/events` and the `events` list in `/api/status`
+  return both. An `events.db` that cannot be upgraded (read-only, damaged) no longer stops
+  the appliance from starting; the event log then carries on without codes.
+
+### Fixed
+- **Site failover never leaves a node running without quorum** ([#57]). A complete site
+  was enough for a partial outage, so a cluster of three single-node sites that lost two
+  of them kept the third node running on its own. That node has no corosync quorum, so an
+  armed HA manager fences it, and no Ceph monitor majority, so Ceph stops all I/O. A partial
+  outage now also requires the nodes left running to keep both majorities. They are counted
+  over every node of the cluster, including nodes without a site, and add up over the whole
+  outage. If either majority would be lost, the rest is prepared and shut down as a whole,
+  and the event reads "the rest would lose quorum - full shutdown". Votes per node come from
+  `/cluster/config/join`. A QDevice casts a vote only while it reports "Connected", but one
+  that is set up always counts among the votes corosync expects (one on an even node count,
+  one fewer than the nodes on an odd one). Both are read only for clusters with sites, on a
+  budget of their own, under the `Sys.Audit` a cluster token already holds. Anything
+  unreadable counts as no vote. The
+  self-test now also names every site without which the rest has no corosync quorum, and
+  "Test shutdown" describes such a site as a full shutdown.
+- **Times are shown in the appliance's time zone, in one unambiguous format** ([#55]).
+  The event log, the history and the dashboard used the browser's locale and zone, so an
+  Australian appliance looked at from a US-English browser showed mm/dd/yyyy, and webhooks
+  always said UTC. Every time is now `2026-12-04 08:29:13` in the zone set under Settings,
+  or `TZ` on Docker. The history's day ticks and its From/To fields follow the same
+  midnight. `/api/status` carries `appliance.timezone` and `appliance.utc_offset_s`.
+  Webhooks show the local time with its offset. The custom-format placeholder `{{timestamp}}`
+  is local ISO 8601 with an offset, and the new `{{timestamp_utc}}` keeps the UTC form.
+
+[#46]: https://github.com/ffind-dev/pve-ups/issues/46
+[#52]: https://github.com/ffind-dev/pve-ups/issues/52
+[#55]: https://github.com/ffind-dev/pve-ups/issues/55
+[#57]: https://github.com/ffind-dev/pve-ups/issues/57
+[#58]: https://github.com/ffind-dev/pve-ups/issues/58
+[#59]: https://github.com/ffind-dev/pve-ups/issues/59
+
 ## [4.4.0] - 2026-11-03
 
 A feature release for clusters spread over two rooms: a room that loses power alone is
@@ -1418,7 +1573,8 @@ keep working).
   needs; a legacy `notifications.smtp` config key is ignored on load and dropped on the
   next save.
 
-[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.4.0...HEAD
+[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/ffind-dev/pve-ups/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/ffind-dev/pve-ups/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/ffind-dev/pve-ups/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/ffind-dev/pve-ups/compare/v4.1.0...v4.2.0

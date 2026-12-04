@@ -30,6 +30,79 @@ document.addEventListener("DOMContentLoaded", () => {
   applyTheme(document.documentElement.getAttribute("data-theme") || "auto");
 });
 
+// --- time display (#55) -------------------------------------------------------
+// One unambiguous format everywhere — ISO date, 24-hour clock — in the APPLIANCE's time
+// zone, never the browser's locale or zone. "04/12" means two different days on two
+// continents, and the event log, the history and the webhooks have to agree on what
+// "08:29" was. The zone comes with every /api/status (appliance.timezone); until the first
+// one arrives, or when the system names none, the browser's own zone is used, shifted to
+// the appliance's reported UTC offset where that is known.
+let applianceTz = "";        // IANA name, validated; "" = not known
+let applianceOffsetS = null; // current UTC offset of the appliance, fallback only
+const _tzFormatters = {};
+
+function setApplianceZone(tz, offsetS) {
+  if (typeof offsetS === "number") applianceOffsetS = offsetS;
+  if (!tz || tz === applianceTz) return;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    applianceTz = tz;
+  } catch (_) { /* unknown to this browser: keep the offset fallback */ }
+}
+
+// Wall-clock parts of an instant in the appliance's zone. Accepts epoch seconds, an ISO
+// string or a Date.
+function tsParts(input) {
+  const d = input instanceof Date ? input
+    : typeof input === "number" ? new Date(input * 1000) : new Date(input);
+  if (!Number.isFinite(d.getTime())) return null;
+  if (applianceTz) {
+    let f = _tzFormatters[applianceTz];
+    if (!f) {
+      f = _tzFormatters[applianceTz] = new Intl.DateTimeFormat("en-US", {
+        timeZone: applianceTz, hourCycle: "h23", year: "numeric", month: "2-digit",
+        day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+      });
+    }
+    const p = {};
+    for (const { type, value } of f.formatToParts(d)) p[type] = value;
+    return { y: +p.year, mo: +p.month, d: +p.day, h: +p.hour % 24, mi: +p.minute, s: +p.second };
+  }
+  if (applianceOffsetS !== null) {
+    const u = new Date(d.getTime() + applianceOffsetS * 1000);
+    return { y: u.getUTCFullYear(), mo: u.getUTCMonth() + 1, d: u.getUTCDate(),
+             h: u.getUTCHours(), mi: u.getUTCMinutes(), s: u.getUTCSeconds() };
+  }
+  return { y: d.getFullYear(), mo: d.getMonth() + 1, d: d.getDate(),
+           h: d.getHours(), mi: d.getMinutes(), s: d.getSeconds() };
+}
+
+// mode: "datetime" 2026-12-04 08:29:13 · "minute" 2026-12-04 08:29 · "date" 2026-12-04 ·
+// "time" 08:29:13 · "hm" 08:29 · "short" 12-04 08:29 · "day" 12-04
+function fmtTs(input, mode = "datetime") {
+  const p = tsParts(input);
+  if (!p) return "–";
+  const z = (n) => String(n).padStart(2, "0");
+  const date = `${p.y}-${z(p.mo)}-${z(p.d)}`, hm = `${z(p.h)}:${z(p.mi)}`;
+  switch (mode) {
+    case "minute": return `${date} ${hm}`;
+    case "date": return date;
+    case "time": return `${hm}:${z(p.s)}`;
+    case "hm": return hm;
+    case "short": return `${z(p.mo)}-${z(p.d)} ${hm}`;
+    case "day": return `${z(p.mo)}-${z(p.d)}`;
+    default: return `${date} ${hm}:${z(p.s)}`;
+  }
+}
+
+// Offset of the appliance's zone from UTC at a given instant (epoch seconds), so day
+// ticks and the From/To fields follow the appliance's midnight, DST included.
+function tzOffsetAt(ts) {
+  const p = tsParts(ts);
+  if (!p) return 0;
+  return Math.round((Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) / 1000) - Math.floor(ts));
+}
+
 async function api(path, method = "GET", body) {
   const opts = { method, headers: {} };
   if (body !== undefined) {
@@ -47,15 +120,16 @@ async function api(path, method = "GET", body) {
 }
 
 function show(view) {
-  ["login", "firstrun", "dashboard", "history", "settings"].forEach((v) => {
+  ["login", "firstrun", "dashboard", "history", "simulation", "settings"].forEach((v) => {
     const el = $(v); if (el) el.hidden = (v !== view);
   });
   document.querySelectorAll(".tab").forEach((tab) =>
     tab.classList.toggle("active", tab.dataset.view === view));
   // The History tab trades the reading width for chart width (style.css: .view-wide).
-  document.body.classList.toggle("view-wide", view === "history");
+  document.body.classList.toggle("view-wide", view === "history" || view === "simulation");
   // history.js loads after this file; its refresh timer stops whenever the tab is left.
   if (view !== "history" && typeof leaveHistory === "function") leaveHistory();
+  if (view !== "simulation" && typeof leaveSimulation === "function") leaveSimulation();
 }
 
 // --- bootstrap --------------------------------------------------------------
@@ -238,9 +312,13 @@ function upsCardHtml(u) {
       : `<div class="stat" title="${esc(t("ups.loadTitle"))}"><span>${esc(t("ups.load"))}</span><b>${u.load_pct} %</b></div>`}
     ${u.power_w === null || u.power_w === undefined ? ""
       : `<div class="stat" title="${esc(t(u.power_estimated ? "ups.powerEstTitle" : "ups.powerTitle"))}"><span>${esc(t("ups.power"))}</span><b>${u.power_estimated ? "≈ " : ""}${u.power_w} W</b></div>`}
+    ${u.input_voltage === null || u.input_voltage === undefined ? ""
+      : `<div class="stat" title="${esc(t("ups.inputVoltageTitle"))}"><span>${esc(t("ups.inputVoltage"))}</span><b>${u.input_voltage} V${
+          u.input_voltage_nominal ? ` <span class="faint">/ ${u.input_voltage_nominal} V</span>` : ""}</b></div>`}
     <div class="stat"><span>${esc(t("ups.battery"))}</span><b>${esc(u.battery_status)}</b></div>
+    ${u.test_result ? `<div class="stat" title="${esc(t("ups.testResultTitle"))}"><span>${esc(t("ups.testResult"))}</span><b>${esc(u.test_result)}</b></div>` : ""}
     ${cd}${clr}${trig}
-    <div class="stat"><span>${esc(t("ups.lastPoll"))}</span><b>${u.last_poll ? new Date(u.last_poll).toLocaleTimeString() : "–"}</b></div>
+    <div class="stat"><span>${esc(t("ups.lastPoll"))}</span><b>${u.last_poll ? fmtTs(u.last_poll, "time") : "–"}</b></div>
   </div>`;
 }
 
@@ -267,9 +345,12 @@ async function refreshStatus() {
   let s;
   try { s = await api("/api/status"); } catch (_) { return; }
   lastStatus = s;
+  if (s && s.appliance) setApplianceZone(s.appliance.timezone, s.appliance.utc_offset_s);
+  if (window.simSync) simSync();
   // Cheap and idempotent: it is a no-op unless webhook cards are on screen, and it is
   // what keeps their delivery note current while the settings view stays open.
   updateWebhookDelivery();
+  if (window.updateEmailDelivery) updateEmailDelivery();
   $("version").textContent = "v" + s.appliance.version;
   // The tab exists only while the history is recorded; switched off elsewhere (another
   // browser, a backup import), an open History view falls back to the dashboard.
@@ -423,16 +504,57 @@ async function refreshStatus() {
   }
 }
 
-async function refreshEvents() {
-  let ev;
-  try { ev = await api("/api/events?limit=50"); } catch (_) { return; }
+// The event log card: 50 newest entries, or — while a filter is typed — the newest 50
+// matches among the last 500. The filter matches the fixed event code (as a prefix, so
+// "32" finds every site-failover event), the text, and the structured parameters (UPS,
+// host and cluster ids), which is what makes "everything about UPS-A" a one-word search.
+let lastEvents = [];
+
+function eventMatches(e, q) {
+  if (!q) return true;
+  if (e.code != null && String(e.code).startsWith(q)) return true;
+  const hay = [e.event, e.detail, ...Object.values(e.params || {})].join(" ").toLowerCase();
+  return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+}
+
+function renderEvents() {
+  const q = ($("evFilter") ? $("evFilter").value : "").trim();
+  const shown = lastEvents.filter((e) => eventMatches(e, q)).slice(0, 50);
+  const manual = "/" + t("manual.file");
   // esc() everywhere: event details carry device-/network-supplied strings (SNMP error
   // texts, Proxmox responses) — never trust them as HTML.
-  $("d_events").innerHTML = ev.map((e) =>
-    `<tr><td>${new Date(e.ts).toLocaleString()}</td>
+  $("d_events").innerHTML = shown.map((e) =>
+    `<tr><td>${fmtTs(e.ts)}</td>
       <td><span class="sev sev-${esc(e.severity)}">${esc(e.severity)}</span></td>
+      <td>${e.code != null
+        ? `<a class="evcode" href="${manual}#ev-${Number(e.code)}" target="_blank" rel="noopener"
+             title="${esc(t("events.codeTitle"))}">${Number(e.code)}</a>`
+        : "–"}</td>
       <td>${esc(e.event)}</td><td class="muted">${esc(e.detail || "")}</td></tr>`).join("")
-    || `<tr><td class='empty' colspan='4'>${esc(t("events.none"))}</td></tr>`;
+    || `<tr><td class='empty' colspan='5'>${esc(t(q ? "events.noMatch" : "events.none"))}</td></tr>`;
+}
+
+// Every request is numbered and only the newest reply is drawn: the 3-s poll fetches 50
+// rows, the filter 500, and a slower older reply must not replace a newer one.
+let eventsReq = 0;
+async function refreshEvents() {
+  let ev;
+  const filtering = $("evFilter") && $("evFilter").value.trim();
+  const mine = ++eventsReq;
+  try { ev = await api(`/api/events?limit=${filtering ? 500 : 50}`); } catch (_) { return; }
+  if (mine !== eventsReq) return;
+  lastEvents = Array.isArray(ev) ? ev : [];
+  renderEvents();
+}
+
+if ($("evFilter")) {
+  // Filter what is shown at once, and fetch the longer list once typing pauses.
+  let evFilterTimer = null;
+  $("evFilter").addEventListener("input", () => {
+    renderEvents();
+    clearTimeout(evFilterTimer);
+    evFilterTimer = setTimeout(refreshEvents, 250);
+  });
 }
 
 $("testShutdownBtn").onclick = async () => {
@@ -1120,6 +1242,7 @@ async function loadConfig() {
   refreshHistoryInfo();
 
   renderWebhooks(c.notifications.webhooks || []);
+  if (window.renderEmails) renderEmails(c.notifications.email || []);
 
   drawConfigTopology();
   refreshUpdateStatus();
@@ -1561,7 +1684,11 @@ async function testHost(el) {
 }
 
 // ===== topology diagram (UPS -> Host) ======================================
-function drawTopology(svg, ups, hosts, statusMap) {
+// ``sim`` (optional): a step of a simulated or replayed outage (#58/#59) —
+// {ups: {id: mains|battery|triggered|lost|lost_triggered}, hosts: {key: {state, stage}}}.
+// Lines and nodes then follow that state instead of the live one, the lines of a host
+// that is down are cut, and every host shows its stage number and site.
+function drawTopology(svg, ups, hosts, statusMap, sim) {
   if (!svg) return;
   const NH = 30, GAP = 16, TOP = 10, NW = 150;
   const W = svg.clientWidth || 560;
@@ -1574,7 +1701,12 @@ function drawTopology(svg, ups, hosts, statusMap) {
   ups.forEach((u, i) => { upsY[u.id] = TOP + i * (NH + GAP); });
   hosts.forEach((h, j) => { hostY[j] = TOP + j * (NH + GAP); });
   const allIds = ups.map((u) => u.id);
+  const SIM_LINE = { mains: "ok", battery: "warn", triggered: "crit", lost: "muted",
+                     lost_triggered: "crit lost" };
+  const hostKey = (h) => h.key || h.id;
+  const simHost = (h) => (sim && sim.hosts && sim.hosts[hostKey(h)]) || null;
   const lineCls = (id) => {
+    if (sim) return SIM_LINE[(sim.ups || {})[id]] || "ok";
     const st = statusMap && statusMap[id];
     if (!st) return "";
     if (st.triggered) return "crit";
@@ -1589,12 +1721,14 @@ function drawTopology(svg, ups, hosts, statusMap) {
     feeds.forEach((id) => {
       if (upsY[id] === undefined) return;
       const y1 = upsY[id] + NH / 2, y2 = hostY[j] + NH / 2;
-      out += `<path class="topo-line ${lineCls(id)}" data-ups="${esc(id)}" data-host="${j}" d="M${leftX + NW} ${y1} C ${(leftX + NW + rightX) / 2} ${y1}, ${(leftX + NW + rightX) / 2} ${y2}, ${rightX} ${y2}" />`;
+      const down = simHost(h) && simHost(h).state === "down";
+      out += `<path class="topo-line ${down ? "cut" : lineCls(id)}" data-ups="${esc(id)}" data-host="${j}" d="M${leftX + NW} ${y1} C ${(leftX + NW + rightX) / 2} ${y1}, ${(leftX + NW + rightX) / 2} ${y2}, ${rightX} ${y2}" />`;
     });
   });
   // UPS nodes (left)
   ups.forEach((u) => {
-    const y = upsY[u.id], cls = statusMap ? "is-" + (lineCls(u.id) || "ok") : "";
+    const y = upsY[u.id];
+    const cls = (statusMap || sim) ? "is-" + (lineCls(u.id).split(" ")[0] || "ok") : "";
     out += `<g class="topo-node ${cls}" data-ups="${esc(u.id)}"><rect x="${leftX}" y="${y}" width="${NW}" height="${NH}" rx="6"/>` +
       `<text x="${leftX + 10}" y="${y + NH / 2 + 4}">${esc(u.name)}</text></g>`;
   });
@@ -1604,8 +1738,14 @@ function drawTopology(svg, ups, hosts, statusMap) {
     // Name only: the nodes are NW wide and a product name in front pushes it out. The
     // type is shown where there is room for it (dashboard chip, host card heading).
     const label = esc(h.name) + (h.this_host ? " ★" : "");
-    out += `<g class="topo-node host" data-host="${j}"><rect x="${rightX}" y="${y}" width="${NW}" height="${NH}" rx="6"/>` +
-      `<text x="${rightX + 10}" y="${y + NH / 2 + 4}">${label}</text></g>`;
+    const sh = simHost(h);
+    const hcls = sh ? (sh.state === "down" ? " is-down" : sh.state === "due" ? " is-warn" : " is-ok") : "";
+    const tag = sim && h.site ? `<text class="topo-tag" x="${rightX + NW - 8}" y="${y + NH / 2 + 4}" text-anchor="end">${esc(h.site)}</text>` : "";
+    const badge = sh && sh.stage
+      ? `<g class="topo-stage"><circle cx="${rightX - 12}" cy="${y + NH / 2}" r="9"/><text x="${rightX - 12}" y="${y + NH / 2 + 4}" text-anchor="middle">${Number(sh.stage)}</text></g>`
+      : "";
+    out += `<g class="topo-node host${hcls}" data-host="${j}"><rect x="${rightX}" y="${y}" width="${NW}" height="${NH}" rx="6"/>` +
+      `<text x="${rightX + 10}" y="${y + NH / 2 + 4}">${label}</text>${tag}</g>${badge}`;
   });
   svg.innerHTML = out;
   wireTopoHover(svg);
@@ -1900,7 +2040,8 @@ function buildConfig() {
       self_node: applianceChoice().node,
       self_external: applianceChoice().external,
     },
-    notifications: { webhooks: currentWebhookList() },
+    notifications: { webhooks: currentWebhookList(),
+                     ...(window.currentEmailList ? { email: currentEmailList() } : {}) },
     history: {
       enabled: getChk("hist_enabled"),
       retention_days: getNum("hist_retention_days") || 90,
@@ -1919,7 +2060,7 @@ async function refreshHistoryInfo() {
     const mb = i.size_bytes / 1048576;
     el.textContent = t("sys.historySize", {
       size: mb >= 10 ? mb.toFixed(0) + " MB" : mb >= 0.1 ? mb.toFixed(1) + " MB" : Math.ceil(i.size_bytes / 1024) + " KB",
-      since: i.oldest ? new Date(i.oldest * 1000).toLocaleDateString() : "–",
+      since: i.oldest ? fmtTs(i.oldest, "date") : "–",
     });
   } catch (_) { el.textContent = ""; }
 }
@@ -2113,7 +2254,7 @@ async function refreshUpdateStatus() {
     const vb = res.version_before, va = res.version_after;
     const ver = (vb || va) ? ` [${vb || "?"} → ${va || "?"}]` : "";
     el.textContent = (ok ? "✓ " : "✗ ") + (res.message || "") + ver +
-      (res.ts ? " (" + res.ts + ")" : "");
+      (res.ts ? " (" + fmtTs(res.ts) + ")" : "");
     el.className = ok ? "help" : "warnnote";
   } else if (r.pending && r.pending.length) {
     // A stuck queue is the classic symptom of a missing/inactive queue-drainer (timer not

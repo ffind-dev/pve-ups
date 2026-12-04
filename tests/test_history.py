@@ -366,14 +366,16 @@ def test_power_is_bucketed_with_max_and_reported_per_outage():
     assert out["outages"][0]["max_power"] == 504
 
 
-def test_the_csv_carries_the_power_as_its_last_column():
+def test_the_csv_appends_new_columns_at_the_end():
+    """power_w (#47), then input_voltage (#52): a sheet reading by position keeps working."""
     now = 1_800_000_000
-    history.write([_row(now - 60) + (310,)])
+    history.write([_row(now - 60) + (310,), _row(now - 30) + (300, 231.5)])
 
     lines = history.csv_export([("u", "Rack A")], now - 3600, now).strip().splitlines()
 
-    assert lines[0].endswith(",load_pct,power_w")
-    assert lines[1].endswith(",40,310")
+    assert lines[0].endswith(",load_pct,power_w,input_voltage")
+    assert lines[1].endswith(",40,310,")
+    assert lines[2].endswith(",40,300,231.5")
 
 
 @pytest.mark.asyncio
@@ -388,4 +390,22 @@ async def test_the_sampler_records_the_power():
 
     now = int(time.time())
     text = history.csv_export([("u", "UPS")], now - 3600, now + 60)
-    assert text.strip().splitlines()[1].endswith(",40,324")
+    assert text.strip().splitlines()[1].endswith(",40,324,")
+
+
+@pytest.mark.asyncio
+async def test_the_sampler_records_the_input_voltage_and_points_take_the_lowest():
+    eng = _engine()
+    eng.ups_rt["u"].state = UpsState(reachable=True, power_source="mains", input_voltage=229.8)
+    eng.ups_rt["u"].state.last_poll = eng.started_at
+    eng._maybe_record_history()
+    await _drain(eng)
+
+    now = int(time.time())
+    assert history.csv_export([("u", "UPS")], now - 3600, now + 60).strip().splitlines()[1]         .endswith(",229.8")
+
+    base = 1_800_000_000
+    history.write([_row(base - 120) + (None, 231.0), _row(base - 100) + (None, 204.5)])
+    out = history.query([("u", "UPS")], base - 90 * 86400, base, now=base)
+    volts = [p[5] for p in out["ups"][0]["points"] if p[5] is not None]
+    assert min(volts) == 204.5, "a sag must survive the bucketing"

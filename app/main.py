@@ -5,10 +5,12 @@ Copyright 2026 Florian Finder
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import re
+import secrets
 import subprocess
 import tarfile
 import time
@@ -41,12 +43,14 @@ from .config import (
     UPS_SOURCE_MODELS,
     ApplianceConfig,
     AppConfig,
+    EmailConfig,
     HostConfig,
     PveHostConfig,
     SnmpConfig,
     UpsBase,
     WebhookConfig,
     _to_serialisable,
+    assign_email_ids,
     assign_host_ids,
     assign_ups_ids,
     assign_webhook_ids,
@@ -55,9 +59,10 @@ from .config import (
     save_config,
 )
 from .engine import Engine, _hostname
+from .events import EV
 # ``cluster`` and ``proxmox`` are PVE-specific on purpose: both back wizard checks
 # that only exist for a Proxmox VE node. Shutdowns still go through ``targets``.
-from . import cluster, history, notify, proxmox, sources, targets
+from . import cluster, history, notify, proxmox, simulate, sources, targets, trace
 
 log = logging.getLogger("pve-usv")
 
@@ -250,7 +255,9 @@ def _ingest_agent_result() -> Optional[dict]:
         vb, va = result.get("version_before"), result.get("version_after")
         change = f" ({vb} → {va})" if (vb or va) else ""
         db.log_event(
-            "Update applied" if ok else "Update FAILED",
+            (EV.UPDATE_APPLIED if ok else EV.UPDATE_FAILED)(
+                    "Update applied" if ok else "Update FAILED"
+                ),
             f"{result.get('message', '')}{change}",
             db.INFO if ok else db.CRITICAL,
         )
@@ -523,6 +530,13 @@ def _reconcile_webhook_secrets(hook: dict, old: Optional[WebhookConfig]) -> None
         hook[fld] = _reconcile_secret(hook.get(fld), old_secret)
 
 
+def _reconcile_email_secrets(entry: dict, old: Optional[EmailConfig]) -> None:
+    """Masked or empty password = keep the stored one (same rule as the webhooks)."""
+    for fld, default in EmailConfig.secret_fields().items():
+        old_secret = getattr(old, fld).get_secret_value() if old is not None else default
+        entry[fld] = _reconcile_secret(entry.get(fld), old_secret)
+
+
 def _merge_config(incoming: dict, existing: AppConfig) -> AppConfig:
     """Build a new config, carrying over unchanged (masked) secrets."""
     data = dict(incoming)
@@ -545,6 +559,21 @@ def _merge_config(incoming: dict, existing: AppConfig) -> AppConfig:
             continue
         _reconcile_webhook_secrets(hook, existing_hooks.get(hook.get("id")))
 
+    # E-mail passwords (#46), matched by stable id like the webhooks. A form without the
+    # e-mail list at all (a cached app.js from before 4.5.0) keeps the stored targets.
+    notif = data.get("notifications")
+    if isinstance(notif, dict):
+        if "email" not in notif:
+            notif["email"] = [
+                {**m.model_dump(mode="json"), "password": m.password.get_secret_value()}
+                for m in existing.notifications.email
+            ]
+        else:
+            existing_mail = {m.id: m for m in existing.notifications.email}
+            for entry in notif.get("email") or []:
+                if isinstance(entry, dict):
+                    _reconcile_email_secrets(entry, existing_mail.get(entry.get("id")))
+
     # A form that does not know the history section (a cached app.js from before it
     # existed) keeps what is stored, instead of switching it to the default.
     data.setdefault("history", existing.history.model_dump())
@@ -557,6 +586,7 @@ def _merge_config(incoming: dict, existing: AppConfig) -> AppConfig:
     assign_ups_ids(cfg.ups)  # safety net: fill any still-empty ids with stable slugs
     assign_host_ids(cfg.hosts)
     assign_webhook_ids(cfg.notifications.webhooks)
+    assign_email_ids(cfg.notifications.email)
     return cfg
 
 
@@ -591,7 +621,7 @@ async def api_set_config(incoming: dict):
     new_cfg.configured = True
     save_config(new_cfg)
     engine.update_config(new_cfg)
-    db.log_event("Configuration saved", "", db.INFO)
+    db.log_event(EV.CONFIG_SAVED("Configuration saved"), "", db.INFO)
     # Apply changed system settings (NTP / timezone) via the privileged agent (needs root).
     # No agent exists in Docker deployments; the values persist but nothing is enqueued.
     if not IS_DOCKER:
@@ -605,7 +635,7 @@ async def api_set_config(incoming: dict):
         except Exception as exc:  # noqa: BLE001
             log.warning("Could not queue a system job for the agent: %s", exc)
             db.log_event(
-                "System settings not applied",
+                EV.SYSTEM_SETTINGS_NOT_APPLIED("System settings not applied"),
                 f"The configuration was saved, but NTP/timezone could not be handed to "
                 f"the privileged agent: {exc}",
                 db.WARNING,
@@ -630,7 +660,11 @@ async def api_config_export():
     host = re.sub(r"[^A-Za-z0-9._-]+", "-", first_ups).strip("-") or "appliance"
     stamp = datetime.now().strftime("%Y%m%d")
     filename = f"pve-usv-config-{host}-{stamp}.json"
-    db.log_event("Configuration exported", "Backup including secrets downloaded.", db.INFO)
+    db.log_event(
+        EV.CONFIG_EXPORTED("Configuration exported"),
+        "Backup including secrets downloaded.",
+        db.INFO,
+    )
     return JSONResponse(
         data,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
@@ -657,10 +691,15 @@ async def api_config_import(incoming: dict):
     # and the masked-secret reconcile, so an import carrying two of them without ids left
     # both sharing one record.
     assign_webhook_ids(new_cfg.notifications.webhooks)
+    assign_email_ids(new_cfg.notifications.email)
     new_cfg.configured = True
     save_config(new_cfg)
     engine.update_config(new_cfg)
-    db.log_event("Configuration imported", "Settings taken over from file.", db.WARNING)
+    db.log_event(
+        EV.CONFIG_IMPORTED("Configuration imported"),
+        "Settings taken over from file.",
+        db.WARNING,
+    )
     # No agent exists in Docker deployments; the values persist but nothing is enqueued.
     # Guarded like the save path: the import has already been applied by now.
     if not IS_DOCKER:
@@ -812,7 +851,7 @@ async def _check_host_cluster(
     ap = engine.cfg.appliance if engine is not None else ApplianceConfig()
     info = await cluster.inspect(
         host, timeout=8.0, self_vmid=ap.self_vmid, self_node=ap.self_node,
-        hostname=_hostname(),
+        hostname=_hostname(), want_votes=bool(host.cluster_site),
     )
     # The guest privileges follow the guest stop: its own tick, or the Ceph tick, which
     # includes it where there is Ceph — the same reading as Engine._guest_plan().
@@ -825,7 +864,8 @@ async def _check_host_cluster(
     )
     # Same options, same verdict in the diagnostics panel: a read only an unticked option
     # needs must not unfold it in orange (#39).
-    cluster.mark_unneeded(info, want_ceph=host.cluster_ceph, want_guests=guest_stop)
+    cluster.mark_unneeded(info, want_ceph=host.cluster_ceph, want_guests=guest_stop,
+                          want_sites=bool(host.cluster_site))
     # /cluster/status names every member and marks the one that answered, so a cluster
     # member never needs the extra /nodes round trip.
     known = proxmox.NodeList(
@@ -851,6 +891,8 @@ async def _check_host_cluster(
         "guests_running": len(info.running_guests),
         "guests_readable": info.guests_read,
         "mon_nodes": list(info.mon_nodes),
+        "node_votes": dict(info.node_votes),
+        "qdevice_state": info.qdevice_state,
         "self_guest": (
             {
                 "vmid": info.self_guest.vmid,
@@ -1085,12 +1127,177 @@ async def api_test_webhook(incoming: dict):
     return {"ok": True, "message": result}
 
 
+@app.post("/api/test/email", dependencies=[Depends(require_auth)])
+async def api_test_email(incoming: dict):
+    """Send one test mail now with the settings in the form (#46), saved or not.
+
+    Like the webhook test it ignores ``enabled`` and the severity filter, and unlike a
+    real notification it is sent directly and waited for, so the answer is the server's.
+    """
+    assert engine is not None
+    incoming = dict(incoming)
+    existing = {m.id: m for m in engine.cfg.notifications.email}
+    _reconcile_email_secrets(incoming, existing.get(incoming.get("id")))
+    try:
+        target = EmailConfig.model_validate(incoming)
+    except Exception as exc:  # noqa: BLE001 - validation error -> 400
+        raise HTTPException(status_code=400, detail=f"Invalid e-mail settings: {exc}")
+    if target.missing():
+        raise HTTPException(status_code=400, detail=f"Incomplete: {target.missing()}.")
+    try:
+        # Inside the guard too: a sender with a line break is refused by the header
+        # encoder, and that is an answer for the form, not a 500.
+        msg = notify.build_message(
+            target, "[PVE-UPS] Test notification",
+            "Test message from the PVE-UPS web interface — e-mail notifications are working.",
+            db.INFO, engine.snapshot(),
+        )
+        result = await asyncio.wait_for(
+            notify.send_test_mail(target, msg),
+            timeout=notify.MAIL_TIMEOUT_S + 5,
+        )
+    except Exception as exc:  # noqa: BLE001 - report the failure, do not raise
+        log.warning("Test mail failed: %s",
+                    notify.mail_error(exc) if isinstance(exc, UnicodeError) else exc)
+        return {"ok": False, "message": notify.mail_error(exc, detail=True)}
+    return {"ok": True, "message": result}
+
+
 @app.post("/api/test/shutdown", dependencies=[Depends(require_auth)])
 async def api_test_shutdown():
     """Log a dry-run shutdown without touching the live state machine (always safe)."""
     assert engine is not None
     msg = await engine.simulate_shutdown()
     return {"ok": True, "message": msg}
+
+
+class SimulateBody(BaseModel):
+    # UPS id -> "mains" | "battery" | "low" | "lost". Unknown ids and states are ignored.
+    ups: dict[str, str] = {}
+
+
+class SimAdvanceBody(BaseModel):
+    seconds: float = 60
+    until_event: bool = False
+
+
+# Interactive simulations (#58): a sandboxed engine each, kept between requests. Bounded
+# in number and dropped after a while unused — each one is a copy of the configuration
+# and its trace, nothing more, but nothing should pile up either.
+_SIM_SESSIONS: dict[str, "simulate.SimSession"] = {}
+SIM_MAX_SESSIONS = 4
+SIM_IDLE_S = 30 * 60
+
+
+def _sim_cleanup() -> None:
+    now = time.monotonic()
+    for sid in [k for k, v in _SIM_SESSIONS.items() if now - v.used > SIM_IDLE_S]:
+        _SIM_SESSIONS.pop(sid, None)
+
+
+# The detail the UI recognises (simulate.js) and shows in its own words.
+SIM_BLOCKED = "real outage in progress"
+
+
+def _sim_guard() -> None:
+    """No simulation while the real engine handles an outage (#58).
+
+    A simulation runs on the same event loop as the real engine. It yields after every
+    step, but during an outage the appliance does nothing else than what that outage
+    needs: every running session is dropped and every request refused, until it is over.
+    """
+    assert engine is not None
+    if engine.outage_active():
+        _SIM_SESSIONS.clear()
+        raise HTTPException(status_code=409, detail=SIM_BLOCKED)
+
+
+def _sim_checked(session: "simulate.SimSession") -> None:
+    """After a step: a real outage that began DURING it ends the simulation as well.
+    The session stops stepping the moment it sees one (SimSession._real_outage)."""
+    if session.blocked:
+        _SIM_SESSIONS.clear()
+        raise HTTPException(status_code=409, detail=SIM_BLOCKED)
+    _sim_guard()
+
+
+def _sim_get(sid: str) -> "simulate.SimSession":
+    _sim_guard()
+    _sim_cleanup()
+    session = _SIM_SESSIONS.get(sid)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Simulation expired — start it again.")
+    return session
+
+
+@app.post("/api/test/simulate", dependencies=[Depends(require_auth)])
+async def api_test_simulate(body: SimulateBody):
+    """Play one scenario to its end through the real engine, sandboxed (#58).
+
+    Read-only: nothing is sent to any host, nothing is logged, the live engine is not
+    touched. The interactive form is /api/sim/... below.
+    """
+    assert engine is not None
+    _sim_guard()
+    try:
+        session = simulate.SimSession(engine)
+        session.set_ups({k: str(v) for k, v in dict(body.ups).items()})
+        await session.run_to_end()
+    except Exception as exc:  # noqa: BLE001 - a broken preview must not look like a 500
+        log.exception("Simulation failed")
+        raise HTTPException(status_code=422, detail=f"Simulation failed: {exc}")
+    _sim_checked(session)
+    return session.result()
+
+
+@app.post("/api/sim/start", dependencies=[Depends(require_auth)])
+async def api_sim_start(body: SimulateBody):
+    """Start an interactive simulation at T+0 with the given UPS states."""
+    assert engine is not None
+    _sim_guard()
+    _sim_cleanup()
+    while len(_SIM_SESSIONS) >= SIM_MAX_SESSIONS:
+        oldest = min(_SIM_SESSIONS, key=lambda k: _SIM_SESSIONS[k].used)
+        _SIM_SESSIONS.pop(oldest, None)
+    session = simulate.SimSession(engine)
+    session.set_ups(dict(body.ups))
+    async with session.lock:
+        await session.advance(0)
+    _sim_checked(session)
+    sid = secrets.token_urlsafe(12)
+    _SIM_SESSIONS[sid] = session
+    return {"sid": sid, **session.result()}
+
+
+@app.post("/api/sim/{sid}/ups", dependencies=[Depends(require_auth)])
+async def api_sim_ups(sid: str, body: SimulateBody):
+    """Change UPS states from the current simulated moment on."""
+    session = _sim_get(sid)
+    async with session.lock:
+        session.set_ups(dict(body.ups))
+        await session.advance(0)
+    _sim_checked(session)
+    return {"sid": sid, **session.result()}
+
+
+@app.post("/api/sim/{sid}/advance", dependencies=[Depends(require_auth)])
+async def api_sim_advance(sid: str, body: SimAdvanceBody):
+    """Let simulated time run — a number of seconds, or until the next event."""
+    session = _sim_get(sid)
+    async with session.lock:
+        try:
+            await session.advance(body.seconds, until_event=body.until_event)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Simulation step failed")
+            raise HTTPException(status_code=422, detail=f"Simulation failed: {exc}")
+    _sim_checked(session)
+    return {"sid": sid, **session.result()}
+
+
+@app.delete("/api/sim/{sid}", dependencies=[Depends(require_auth)])
+async def api_sim_stop(sid: str):
+    _SIM_SESSIONS.pop(sid, None)
+    return {"ok": True}
 
 
 @app.post("/api/selftest/run", dependencies=[Depends(require_auth)])
@@ -1203,7 +1410,7 @@ async def api_cluster_restore():
 async def api_reset():
     assert engine is not None
     engine.reset()
-    db.log_event("State reset", "", db.INFO)
+    db.log_event(EV.STATE_RESET("State reset"), "", db.INFO)
     return {"ok": True}
 
 
@@ -1217,7 +1424,7 @@ async def api_events(limit: int = Query(100, ge=1, le=1000)):
 @app.delete("/api/events", dependencies=[Depends(require_auth)])
 async def api_events_clear():
     removed = db.clear_events()
-    db.log_event("Event log cleared", f"{removed} entries removed.", db.INFO)
+    db.log_event(EV.EVENT_LOG_CLEARED("Event log cleared"), f"{removed} entries removed.", db.INFO)
     return {"ok": True, "removed": removed}
 
 
@@ -1311,8 +1518,40 @@ def api_history_info():
 @app.delete("/api/history", dependencies=[Depends(require_auth)])
 def api_history_clear():
     removed = history.clear()
-    db.log_event("History cleared", f"{removed} samples removed.", db.INFO)
+    try:
+        trace.clear()  # the outage replays belong to the history (#59)
+    except Exception as exc:  # noqa: BLE001 - the samples are gone either way
+        log.warning("Clearing the outage traces failed: %s", exc)
+    db.log_event(EV.HISTORY_CLEARED("History cleared"), f"{removed} samples removed.", db.INFO)
     return {"ok": True, "removed": removed}
+
+
+# --- outage replay (#59) ---------------------------------------------------
+@app.get("/api/history/outages", dependencies=[Depends(require_auth)])
+def api_history_outages(start: Optional[float] = None, end: Optional[float] = None):
+    """Recorded outages overlapping the period (for the Replay buttons). Sync like the
+    other history endpoints: it reads a file, so it runs in the thread pool."""
+    try:
+        return trace.list_outages(start or 0, end)
+    except Exception as exc:  # noqa: BLE001 - no traces is an answer, not a 500
+        log.warning("Reading the outage traces failed: %s", exc)
+        return []
+
+
+@app.get("/api/history/outages/{oid}", dependencies=[Depends(require_auth)])
+def api_history_outage(oid: int, raw: bool = False):
+    """One recorded outage: as player steps for the replay, or ``?raw=1`` the record
+    itself, for a support question or a bug report. Neither carries a secret: the topology
+    holds ids, names and feeds only, and the records the event texts the log has anyway."""
+    data = trace.get(oid)
+    if data is None:
+        raise HTTPException(status_code=404, detail="No such outage")
+    if raw:
+        return JSONResponse(
+            data,
+            headers={"Content-Disposition": f'attachment; filename="pve-ups-outage-{oid}.json"'},
+        )
+    return trace.to_steps(data)
 
 
 # --- updater (manual upload, applied by the privileged agent) ---------------
@@ -1400,7 +1639,7 @@ async def api_update_upload(file: UploadFile = File(...)):
     except Exception as exc:  # noqa: BLE001
         log.warning("Could not record last update job: %s", exc)
     db.log_event(
-        "Update uploaded",
+        EV.UPDATE_UPLOADED("Update uploaded"),
         f"Package {safe} ({size // 1024} KiB), package version {pkg_version or 'unknown'}; "
         f"running {__version__}. Applied by the system agent (job {job_id}).",
         db.WARNING,

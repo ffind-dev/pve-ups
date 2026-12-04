@@ -245,14 +245,21 @@ async def test_server_closing_mid_list_never_raises():
 async def test_timeout_is_bounded_by_the_configured_value():
     """A server that accepts the connection and then says nothing must not hang the loop."""
 
+    release = asyncio.Event()
+
     async def silent(reader, writer):
-        await asyncio.sleep(30)
+        # Held open until the test is done, then closed: since Python 3.12,
+        # server.wait_closed() waits for every connection, so a handler that merely slept
+        # kept this test waiting out its whole sleep.
+        await release.wait()
+        writer.close()
 
     server = await asyncio.start_server(silent, "127.0.0.1", 0)
     try:
         cfg = _cfg(server.sockets[0].getsockname()[1], timeout_s=0.5)
         state = await asyncio.wait_for(nut.poll(cfg), timeout=10)
     finally:
+        release.set()
         server.close()
         await server.wait_closed()
     assert not state.reachable and "No response" in state.error
@@ -319,3 +326,26 @@ async def test_probe_only_emits_declared_statuses():
         assert set(result.missing_triggers) <= set(PROBE_TRIGGERS)
     seen.update(e.status for e in (await nut.probe(NutConfig())).entries)
     assert seen <= set(PROBE_STATUSES), f"undeclared probe statuses: {seen - set(PROBE_STATUSES)}"
+
+
+async def test_poll_reads_the_input_voltage_and_the_test_result():
+    """#52: informational values, read with the same LIST VAR — no extra request."""
+    async with FakeUpsd(SCENARIOS["mains"]) as srv:
+        state = await nut.poll(_cfg(srv.port))
+    assert state.input_voltage == 231.4
+    assert state.input_voltage_nominal == 230.0
+    assert state.test_result == "Done and passed"
+    async with FakeUpsd(SCENARIOS["battery"]) as srv:
+        state = await nut.poll(_cfg(srv.port))
+    assert state.input_voltage is None and state.test_result is None
+
+
+def test_a_non_finite_input_voltage_is_left_out():
+    """"inf" parses as a float, and one in /api/status makes the JSON encoder refuse it."""
+    from app.ups import UpsState
+
+    for raw in ("inf", "-inf", "nan"):
+        state = UpsState()
+        nut._apply_variables(state, {"input.voltage": raw, "input.voltage.nominal": raw,
+                                     "ups.status": "OL"})
+        assert state.input_voltage is None and state.input_voltage_nominal is None

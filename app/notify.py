@@ -18,13 +18,19 @@ import asyncio
 import json
 import logging
 import re
+import smtplib
+import ssl
+from concurrent.futures import ThreadPoolExecutor
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 from datetime import datetime, timezone
 from typing import Callable
 
 import httpx
 
-from . import __version__, db
-from .config import Notifications, WebhookConfig, WebhookFormat
+from . import __version__, db, localtime
+from .config import EmailConfig, EmailTls, Notifications, WebhookConfig, WebhookFormat
+from .events import EV, code_of
 
 log = logging.getLogger("pve-usv.notify")
 
@@ -74,13 +80,18 @@ def _passes(hook: WebhookConfig, severity: str, hint: bool = False) -> bool:
 
 
 # --- payload rendering ------------------------------------------------------
-def _facts(payload: dict) -> list[tuple[str, str]]:
+def _facts(payload: dict, subject: str = "",
+           at: "datetime | None" = None) -> list[tuple[str, str]]:
     """Compact key/value summary of the status snapshot, shared by teams and text.
 
     Reads defensively throughout: the snapshot is the engine's business, and a changed
-    key must degrade the notification, never break it.
+    key must degrade the notification, never break it. The event code leads when the
+    subject carries one (app/events.py): it is what a reader looks up in the manual.
     """
     facts: list[tuple[str, str]] = []
+    code = code_of(subject)
+    if code is not None:
+        facts.append(("Event", str(code)))
     try:
         ups_lines = []
         for u in payload.get("ups") or []:
@@ -106,7 +117,10 @@ def _facts(payload: dict) -> list[tuple[str, str]]:
 
         app = payload.get("appliance") or {}
         facts.append(("Mode", "DRY-RUN" if app.get("dry_run") else "ARMED"))
-        facts.append(("Time", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")))
+        # The appliance's own wall-clock time with its offset (#55), not UTC: the people
+        # reading a chat message are on site, and the event log shows the same time.
+        # ``at``: when the event happened, for a mail sent later from its queue (#46).
+        facts.append(("Time", localtime.format_local(at)))
         facts.append(("Appliance", f"PVE-UPS {app.get('version') or __version__}"))
     except Exception as exc:  # noqa: BLE001 - a malformed snapshot must not stop the send
         log.warning("Could not summarise the status snapshot: %s", exc)
@@ -115,7 +129,8 @@ def _facts(payload: dict) -> list[tuple[str, str]]:
 
 def _render_json(subject: str, body: str, severity: str, payload: dict) -> dict:
     """The original payload: subject, body and the complete status snapshot."""
-    return {"json": {"subject": subject, "body": body, "severity": severity, "status": payload}}
+    return {"json": {"subject": str(subject), "body": body, "severity": severity,
+                     "event_code": code_of(subject), "status": payload}}
 
 
 def _render_teams(subject: str, body: str, severity: str, payload: dict) -> dict:
@@ -132,7 +147,7 @@ def _render_teams(subject: str, body: str, severity: str, payload: dict) -> dict
     ]
     if body:
         card_body.append({"type": "TextBlock", "text": body, "wrap": True})
-    facts = _facts(payload)
+    facts = _facts(payload, subject)
     if facts:
         card_body.append(
             {"type": "FactSet", "facts": [{"title": k, "value": v} for k, v in facts]}
@@ -161,7 +176,7 @@ def _plain_lines(subject: str, body: str, severity: str, payload: dict) -> list[
     lines = [f"[{severity.upper()}] {subject}"]
     if body:
         lines.append(body)
-    lines.extend(f"{k}: {v}" for k, v in _facts(payload))
+    lines.extend(f"{k}: {v}" for k, v in _facts(payload, subject))
     return lines
 
 
@@ -180,7 +195,7 @@ def _render_slack(subject: str, body: str, severity: str, payload: dict) -> dict
     notification and for clients that do not render attachments.
     """
     fields = [
-        {"title": k, "value": v, "short": False} for k, v in _facts(payload)
+        {"title": k, "value": v, "short": False} for k, v in _facts(payload, subject)
     ]
     attachment: dict = {"color": _SLACK_COLOR.get(severity, "#6b7890"), "fallback": subject}
     if fields:
@@ -196,7 +211,7 @@ def _render_discord(subject: str, body: str, severity: str, payload: dict) -> di
     embed: dict = {"title": subject[:256], "color": _DISCORD_COLOR.get(severity, 0x6B7890)}
     if body:
         embed["description"] = body[:4096]
-    fields = [{"name": k, "value": v, "inline": False} for k, v in _facts(payload)]
+    fields = [{"name": k, "value": v, "inline": False} for k, v in _facts(payload, subject)]
     if fields:
         embed["fields"] = fields[:25]  # Discord rejects an embed with more than 25 fields
     return {"json": {"content": f"[{severity.upper()}] {subject}"[:2000], "embeds": [embed]}}
@@ -228,16 +243,21 @@ def _json_escape(value: str) -> str:
 
 def _placeholders(subject: str, body: str, severity: str, payload: dict) -> dict[str, str]:
     """The substitution table for the ``custom`` format."""
-    facts = _facts(payload)
+    facts = _facts(payload, subject)
+    code = code_of(subject)
     return {
-        "subject": subject,
+        "subject": str(subject),
+        "event_code": "" if code is None else str(code),
         "body": body,
         "severity": severity,
         "severity_upper": severity.upper(),
         "facts": "\n".join(f"{k}: {v}" for k, v in facts),
         "facts_json": json.dumps(dict(facts)),
         "status_json": json.dumps(payload, default=str),
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        # Local time with its offset since 4.5.0 (#55) — still ISO 8601, so a parser
+        # keeps working; the UTC instant stays available for receivers that want it.
+        "timestamp": localtime.now_local().isoformat(timespec="seconds"),
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "version": str(payload.get("appliance", {}).get("version") or __version__),
     }
 
@@ -413,7 +433,7 @@ def _record_delivery(hook: WebhookConfig, result) -> None:
         # event log alongside the snapshot, so an event body is exactly as public as the
         # delivery state above.
         db.log_event(
-            f"Webhook '{hook.label}' failed",
+            EV.WEBHOOK_FAILED(f"Webhook '{hook.label}' failed", webhook=hook.id),
             f"{safe_error(result)}. Notifications to this target are not arriving — check "
             f"the URL, the format and any auth header under Settings -> Notifications.",
             db.WARNING,
@@ -451,6 +471,12 @@ async def notify(
     own host down last and then loses power, so an event that has not been sent by the
     time we get there is an event nobody ever receives.
     """
+    # E-mail first, and only queued (#46): never awaited here, so it cannot cost the
+    # shutdown path anything — the worker below sends it whenever it can.
+    try:
+        _queue_mail(notifications, subject, body, payload, severity, hint)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Queueing the e-mail notification failed: %s", exc)
     try:
         hooks = [
             h
@@ -480,3 +506,296 @@ async def _send_bounded(
     return await asyncio.wait_for(
         send_webhook(hook, subject, body, severity, payload), timeout=NOTIFY_BUDGET_S
     )
+
+
+# --- e-mail (#46) -----------------------------------------------------------------------
+# Off the shutdown path by construction: notify() only puts a mail on this queue, and one
+# background worker sends it. The two things that made SMTP a poor fit before 3.0.0 —
+# smtplib blocks, and a mail server is quite likely unreachable while the building is on
+# battery — therefore cost the mail, never the countdown.
+MAIL_QUEUE_MAX = 200            # oldest dropped beyond this (a dead server, a long outage)
+MAIL_TIMEOUT_S = 20.0           # per connection attempt (connect, TLS, login, send)
+MAIL_RETRY_S = (30, 120, 600)   # waits between the attempts of one mail
+MAIL_DELIVERY: dict[str, dict] = {}
+
+# smtplib blocks, so it runs on a thread — but on a thread of its OWN. asyncio's default
+# pool also resolves every host name the engine connects to (loop.getaddrinfo: the API URL
+# of a shutdown request, an SNMP agent), and a mail server that accepts and then crawls
+# can hold a thread far beyond MAIL_TIMEOUT_S, one slow step after another. In the shared
+# pool a few of those would have made a shutdown request wait for its DNS lookup.
+_MAIL_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pve-usv-mail")
+# The "Send test mail" button gets a thread of its own as well: behind a queue that is
+# retrying a dead server it would wait its turn and then report a timeout for a server it
+# never contacted.
+_TEST_MAIL_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pve-usv-testmail")
+
+
+class PartialDelivery(Exception):
+    """The server took the mail, but refused some of the recipients.
+
+    Not retried: the recipients that accepted it would get it again on every attempt.
+    """
+
+    def __init__(self, refused: int, total: int):
+        super().__init__(f"{refused} of {total} recipients refused")
+        self.refused = refused
+        self.total = total
+
+
+async def send_mail(target: EmailConfig, msg: EmailMessage) -> str:
+    """send_mail_sync() on the mail thread. Raises like it; never touches the shared pool."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_MAIL_EXECUTOR, send_mail_sync, target, msg)
+
+
+async def send_test_mail(target: EmailConfig, msg: EmailMessage) -> str:
+    """send_mail() for the test button, on its own thread (see _TEST_MAIL_EXECUTOR)."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_TEST_MAIL_EXECUTOR, send_mail_sync, target, msg)
+
+
+# Queued mails name their target by id only, and the target is looked up when the mail is
+# sent: a target deleted or switched off after the event was queued gets nothing more, and
+# a corrected password is the one the next retry uses. Kept current by notify() (every
+# event passes the live settings) and by sync_mail_targets() on every config save.
+_mail_targets: dict[str, EmailConfig] = {}
+_mail_queue: list[dict] = []
+_mail_wakeup: "asyncio.Event | None" = None
+_mail_task: "asyncio.Task | None" = None
+
+
+def sync_mail_targets(targets: "list[EmailConfig] | None") -> None:
+    """The e-mail targets as configured now; queued mails follow them (see above)."""
+    global _mail_targets
+    _mail_targets = {m.id: m for m in targets or [] if m.id}
+
+
+def _mail_text(subject: str, body: str, severity: str, payload: dict,
+               at: "datetime | None" = None) -> str:
+    lines = [f"[{severity.upper()}] {subject}", ""]
+    if body:
+        lines += [body, ""]
+    lines += [f"{k}: {v}" for k, v in _facts(payload, subject, at)]
+    return "\n".join(lines) + "\n"
+
+
+def _address_domain(sender: str) -> "str | None":
+    addr = parseaddr(sender or "")[1]
+    return addr.rpartition("@")[2] or None
+
+
+def build_message(target: EmailConfig, subject: str, body: str, severity: str,
+                  payload: dict, at: "datetime | None" = None) -> EmailMessage:
+    """The mail for one event. ``at``: when the event happened — a queued or retried mail
+    is sent later, and its Date and "Time" must still say when the UPS went on battery."""
+    when = at or datetime.now(timezone.utc)
+    msg = EmailMessage()
+    msg["Subject"] = str(subject)
+    msg["From"] = target.sender
+    msg["To"] = ", ".join(target.recipients)
+    msg["Date"] = formatdate(when.timestamp(), localtime=True)
+    msg["Message-ID"] = make_msgid(domain=_address_domain(target.sender))
+    code = code_of(subject)
+    if code is not None:
+        msg["X-PVE-UPS-Event"] = str(code)
+    msg["X-PVE-UPS-Severity"] = severity
+    # The subject as it came (an EventSubject keeps its code), so the body names the event
+    # code the way every webhook format does.
+    msg.set_content(_mail_text(subject, body, severity, payload, when))
+    return msg
+
+
+def send_mail_sync(target: EmailConfig, msg: EmailMessage,
+                   timeout: float = MAIL_TIMEOUT_S) -> str:
+    """Deliver one message over SMTP. Blocking; raises on any failure."""
+    ctx = ssl.create_default_context()
+    if not target.verify_tls:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    tls = getattr(target.tls, "value", target.tls)
+    if tls == EmailTls.implicit.value:
+        smtp: smtplib.SMTP = smtplib.SMTP_SSL(target.host, target.port, timeout=timeout,
+                                             context=ctx)
+    else:
+        smtp = smtplib.SMTP(target.host, target.port, timeout=timeout)
+    try:
+        smtp.ehlo()
+        if tls == EmailTls.starttls.value:
+            smtp.starttls(context=ctx)
+            smtp.ehlo()
+        if target.username:
+            smtp.login(target.username, target.password.get_secret_value())
+        refused = smtp.send_message(msg)
+    finally:
+        try:
+            smtp.quit()
+        except Exception:  # noqa: BLE001 - the answer that matters came before
+            smtp.close()
+    if refused:
+        raise PartialDelivery(len(refused), len(target.recipients))
+    return f"accepted by {target.host}"
+
+
+def mail_error(exc: BaseException, detail: bool = False) -> str:
+    """Short description for the dashboard and the event log — both public on /api/status.
+
+    Built from an allowlist, never from ``str(exc)``: an exception's text can carry what
+    must not be published. smtplib encodes the login as ASCII, and the UnicodeEncodeError
+    of a password with an umlaut names that character and its position; a refusal names
+    the recipients, and a server's reply may quote them. The full text goes to the journal
+    only (see _record_mail).
+
+    ``detail``: for the "Send test mail" answer, which only a signed-in user sees — the
+    server's own reply text is added there, because that is what explains a refusal. Never
+    the text of an encoding error, which quotes the password.
+    """
+    if detail and isinstance(exc, smtplib.SMTPResponseException) and not isinstance(
+        exc, smtplib.SMTPAuthenticationError
+    ):
+        text = exc.smtp_error.decode("utf-8", "replace") if isinstance(exc.smtp_error, bytes) \
+            else str(exc.smtp_error)
+        return f"{mail_error(exc)}: {text}".strip()[:300]
+    if isinstance(exc, UnicodeError):
+        return "non-ASCII characters in the login or an address (they must be plain ASCII)"
+    if isinstance(exc, PartialDelivery):
+        return f"{exc.refused} of {exc.total} recipients refused"
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return f"login refused ({exc.smtp_code})"
+    if isinstance(exc, smtplib.SMTPSenderRefused):
+        return f"sender refused (SMTP {exc.smtp_code})"
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return f"all {len(exc.recipients)} recipients refused"
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return f"server answered SMTP {exc.smtp_code}"
+    if isinstance(exc, smtplib.SMTPNotSupportedError):
+        return "the server does not support this (STARTTLS or login)"
+    if isinstance(exc, smtplib.SMTPServerDisconnected):
+        return "the server closed the connection"
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return f"no answer within {MAIL_TIMEOUT_S:.0f}s"
+    if isinstance(exc, ssl.SSLError):
+        return f"TLS: {exc.reason or type(exc).__name__}"
+    if isinstance(exc, OSError):
+        # Connection refused, host name not found, network unreachable: the OS wording,
+        # which names no secret.
+        return f"connection failed: {exc.strerror or type(exc).__name__}"[:200]
+    return type(exc).__name__
+
+
+def _queue_mail(notifications: Notifications, subject: str, body: str, payload: dict,
+                severity: str, hint: bool) -> None:
+    email = getattr(notifications, "email", None) or []
+    sync_mail_targets(email)
+    targets = [
+        m for m in email
+        if m.enabled and m.id and not m.missing() and _passes(m, severity, hint)
+    ]
+    if not targets:
+        return
+    at = datetime.now(timezone.utc)
+    for m in targets:
+        _mail_queue.append({
+            "target_id": m.id, "subject": subject, "body": body, "severity": severity,
+            "payload": payload, "attempt": 0, "not_before": 0.0, "at": at,
+        })
+    overflow = len(_mail_queue) - MAIL_QUEUE_MAX
+    if overflow > 0:
+        del _mail_queue[:overflow]
+    _ensure_mail_worker()
+
+
+def _ensure_mail_worker() -> None:
+    global _mail_task, _mail_wakeup
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return  # no loop (a synchronous caller): the mail waits for the next one
+    if _mail_task is None or _mail_task.done() or _mail_task.get_loop() is not loop:
+        _mail_wakeup = asyncio.Event()
+        _mail_task = loop.create_task(_mail_worker(), name="pve-usv-mail")
+    if _mail_wakeup is not None:
+        _mail_wakeup.set()
+
+
+async def _mail_worker() -> None:
+    """Send what is queued, oldest first; retry a failed mail with growing pauses."""
+    loop = asyncio.get_running_loop()
+    while True:
+        now = loop.time()
+        due = next((m for m in _mail_queue if m["not_before"] <= now), None)
+        if due is None:
+            if not _mail_queue:
+                return  # nothing left: the next notify() starts a new worker
+            wait = min(m["not_before"] for m in _mail_queue) - now
+            _mail_wakeup.clear()
+            try:
+                await asyncio.wait_for(_mail_wakeup.wait(), timeout=max(0.1, wait))
+            except (asyncio.TimeoutError, TimeoutError):
+                pass
+            continue
+        _mail_queue.remove(due)
+        # The target as configured NOW: deleted or switched off since -> dropped.
+        target = _mail_targets.get(due["target_id"])
+        if target is None or not target.enabled or target.missing():
+            continue
+        try:
+            msg = build_message(target, due["subject"], due["body"], due["severity"],
+                                due["payload"], due.get("at"))
+            # Not wrapped in wait_for: a timeout would only abandon the thread and start
+            # the next mail behind it. smtplib's own timeout bounds every step, and the
+            # only thing waiting here is the mail queue.
+            await send_mail(target, msg)
+        except PartialDelivery as exc:
+            _record_mail(target, exc)  # delivered to the others: no retry, no duplicates
+        except Exception as exc:  # noqa: BLE001 - a mail is best-effort, always
+            _record_mail(target, exc)
+            if due["attempt"] < len(MAIL_RETRY_S):
+                due["not_before"] = loop.time() + MAIL_RETRY_S[due["attempt"]]
+                due["attempt"] += 1
+                _mail_queue.append(due)
+        else:
+            _record_mail(target, None)
+
+
+def _record_mail(target: EmailConfig, exc: "BaseException | None") -> None:
+    """Delivery state for the dashboard, and one event per run of failures."""
+    if target.id not in _mail_targets:
+        return  # removed while its mail was in flight: no record for an id that may return
+    was_ok = MAIL_DELIVERY.get(target.id, {}).get("ok")
+    MAIL_DELIVERY[target.id] = {
+        "ok": exc is None,
+        "at": datetime.now(timezone.utc).isoformat(),
+        "error": mail_error(exc) if exc is not None else None,
+    }
+    if exc is None:
+        return
+    # The exception's own text only here, in the journal, which is not published — and
+    # not even here for an encoding error, whose text quotes the password.
+    log.warning("E-mail '%s' failed: %s", target.label,
+                mail_error(exc) if isinstance(exc, UnicodeError) else exc)
+    if was_ok is False:
+        return
+    try:
+        db.log_event(
+            EV.EMAIL_FAILED(f"E-mail '{target.label}' failed", email=target.id),
+            f"{mail_error(exc)}. Mails to this target are not arriving — check server, "
+            f"port, encryption and login under Settings -> Notifications. A mail is tried "
+            f"{len(MAIL_RETRY_S) + 1} times before it is dropped.",
+            db.WARNING,
+        )
+    except Exception as e:  # noqa: BLE001
+        log.warning("Event log write failed: %s", e)
+
+
+def mail_delivery_state() -> dict[str, dict]:
+    return {k: dict(v) for k, v in MAIL_DELIVERY.items()}
+
+
+def forget_mail_deliveries(keep: set[str]) -> None:
+    for k in list(MAIL_DELIVERY):
+        if k not in keep:
+            MAIL_DELIVERY.pop(k, None)
+
+
+def mail_queue_length() -> int:
+    return len(_mail_queue)

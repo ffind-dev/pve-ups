@@ -92,7 +92,8 @@ def _connect(path: Optional[Path] = None) -> sqlite3.Connection:
             runtime_min INTEGER,
             charge_pct INTEGER,
             load_pct INTEGER,
-            power_w INTEGER
+            power_w INTEGER,
+            input_voltage REAL
         )
         """
     )
@@ -103,9 +104,18 @@ def _connect(path: Optional[Path] = None) -> sqlite3.Connection:
     key = str(p)
     if key not in _MIGRATED:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(samples)")}
-        if "power_w" not in cols:
-            conn.execute("ALTER TABLE samples ADD COLUMN power_w INTEGER")
-            conn.commit()
+        # 4.5.0 (#52): the input voltage, the same way.
+        for name, kind in (("power_w", "INTEGER"), ("input_voltage", "REAL")):
+            if name in cols:
+                continue
+            try:
+                conn.execute(f"ALTER TABLE samples ADD COLUMN {name} {kind}")
+                conn.commit()
+            except sqlite3.OperationalError as exc:
+                # The writer thread and a UI read can both reach this on the first start
+                # after an update; whoever comes second finds the column already there.
+                if "duplicate column" not in str(exc).lower():
+                    raise
         _MIGRATED.add(key)
     return conn
 
@@ -115,18 +125,19 @@ def write(rows: Iterable[tuple], prune_days: Optional[int] = None,
     """Append samples and, if asked, drop everything older than ``prune_days``.
 
     A row is (ups_id, ts, state, on_battery, triggered, runtime_min, charge_pct,
-    load_pct, power_w); a row without the last value (the shape before #47) has no
-    watts. One transaction for the whole batch: one fsync per write, not per row.
+    load_pct, power_w, input_voltage); a shorter row (the shapes before #47 and #52)
+    lacks the trailing values. One transaction for the whole batch: one fsync per write,
+    not per row.
     """
-    rows = [tuple(r) + (None,) * (9 - len(r)) for r in rows]
+    rows = [tuple(r) + (None,) * (10 - len(r)) for r in rows]
     if not rows and prune_days is None:
         return
     with _connect(path) as conn:
         if rows:
             conn.executemany(
                 "INSERT INTO samples (ups_id, ts, state, on_battery, triggered, "
-                "runtime_min, charge_pct, load_pct, power_w) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "runtime_min, charge_pct, load_pct, power_w, input_voltage) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
         if prune_days is not None:
@@ -201,14 +212,16 @@ def _bucket_s(start: int, end: int) -> int:
 
 def _points(conn: sqlite3.Connection, ups_id: str, start: int, end: int,
             bucket: int) -> list[list]:
-    """[ts, runtime_min, charge_pct, load_pct, power_w] per point, oldest first.
+    """[ts, runtime_min, charge_pct, load_pct, power_w, input_voltage] per point, oldest
+    first.
 
     Bucketed with MIN for runtime and charge and MAX for load and power: the chart exists to show
-    how close an outage came, and an average would smooth exactly that dip away.
+    how close an outage came, and an average would smooth exactly that dip away. The
+    voltage takes MIN for the same reason: a sag is what precedes a switch to battery.
     """
     if bucket <= 0:
         rows = conn.execute(
-            "SELECT ts, runtime_min, charge_pct, load_pct, power_w FROM samples "
+            "SELECT ts, runtime_min, charge_pct, load_pct, power_w, input_voltage FROM samples "
             "WHERE ups_id = ? AND ts BETWEEN ? AND ? ORDER BY ts",
             (ups_id, start, end),
         ).fetchall()
@@ -216,12 +229,13 @@ def _points(conn: sqlite3.Connection, ups_id: str, start: int, end: int,
         rows = conn.execute(
             "SELECT MIN(ts) AS ts, MIN(runtime_min) AS runtime_min, "
             "MIN(charge_pct) AS charge_pct, MAX(load_pct) AS load_pct, "
-            "MAX(power_w) AS power_w FROM samples "
+            "MAX(power_w) AS power_w, MIN(input_voltage) AS input_voltage FROM samples "
             "WHERE ups_id = ? AND ts BETWEEN ? AND ? "
             "GROUP BY (ts - ?) / ? ORDER BY ts",
             (ups_id, start, end, start, bucket),
         ).fetchall()
-    return [[r["ts"], r["runtime_min"], r["charge_pct"], r["load_pct"], r["power_w"]]
+    return [[r["ts"], r["runtime_min"], r["charge_pct"], r["load_pct"], r["power_w"],
+             r["input_voltage"]]
             for r in rows]
 
 
@@ -377,7 +391,7 @@ def csv_export(ups: list[tuple[str, str]], start: int, end: int,
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["time_utc", "ups_id", "ups_name", "state", "on_battery", "triggered",
-                "runtime_min", "charge_pct", "load_pct", "power_w"])
+                "runtime_min", "charge_pct", "load_pct", "power_w", "input_voltage"])
     if not _path(path).exists():
         return buf.getvalue()
     names = dict(ups)
@@ -388,7 +402,7 @@ def csv_export(ups: list[tuple[str, str]], start: int, end: int,
     with _connect(path) as conn:
         rows = conn.execute(
             "SELECT ups_id, ts, state, on_battery, triggered, runtime_min, charge_pct, "
-            f"load_pct, power_w FROM samples WHERE ups_id IN ({marks}) "
+            f"load_pct, power_w, input_voltage FROM samples WHERE ups_id IN ({marks}) "
             "AND ts BETWEEN ? AND ? "
             "ORDER BY ts, ups_id",
             (*ids, start, end),
@@ -398,7 +412,7 @@ def csv_export(ups: list[tuple[str, str]], start: int, end: int,
                 datetime.fromtimestamp(r["ts"], timezone.utc).isoformat(),
                 r["ups_id"], names.get(r["ups_id"], ""), r["state"], r["on_battery"],
                 r["triggered"], _blank(r["runtime_min"]), _blank(r["charge_pct"]),
-                _blank(r["load_pct"]), _blank(r["power_w"]),
+                _blank(r["load_pct"]), _blank(r["power_w"]), _blank(r["input_voltage"]),
             ])
     return buf.getvalue()
 

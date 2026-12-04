@@ -26,6 +26,9 @@ SCENARIOS: dict[str, dict[str, str]] = {
         "battery.charge": "100",
         "battery.runtime": "2520",
         "ups.load": "37",
+        "input.voltage": "231.4",
+        "input.voltage.nominal": "230",
+        "ups.test.result": "Done and passed",
     },
     # Power outage, still plenty of runtime.
     "battery": {

@@ -610,3 +610,64 @@ footer { max-width: var(--maxw); margin: 20px auto 28px; padding: 0 18px; color:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Event log: fixed event codes (4.5.0) link to their manual entry. */
+.events td:nth-child(3) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.evcode { color: var(--info); text-decoration: none; font-weight: 600; }
+.evcode:hover, .evcode:focus-visible { text-decoration: underline; }
+.card-h .actions input.ev-filter { width: 190px; max-width: 45vw; padding: 4px 8px; font-size: 13px; }
+
+/* Simulated / replayed outage (#58/#59): animated power flow, cut lines, stage badges. */
+svg.topo.sim .topo-line.ok, svg.topo.sim .topo-line.warn, svg.topo.sim .topo-line.crit {
+  stroke-dasharray: 7 5; animation: topo-flow 0.9s linear infinite; }
+svg.topo.sim .topo-line.warn { animation-duration: 1.6s; }
+svg.topo.sim .topo-line.lost { stroke-dasharray: 3 4; animation: none; }
+svg.topo .topo-line.cut { stroke: var(--text-faint); opacity: .35; stroke-dasharray: 2 5; animation: none; }
+@keyframes topo-flow { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { svg.topo.sim .topo-line { animation: none !important; } }
+.topo-node.is-down rect { stroke: var(--text-faint); fill: var(--bg); stroke-dasharray: 3 3; }
+.topo-node.is-down text { fill: var(--text-faint); }
+.topo-tag { font-size: 11px !important; fill: var(--text-muted) !important; }
+.topo-stage circle { fill: var(--text); }
+.topo-stage text { fill: var(--bg); font-size: 11px; font-weight: 700; }
+.sim-form { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; margin: 10px 0 12px; }
+.sim-form .sim-ups { display: flex; flex-direction: column; gap: 3px; font-size: 12px; min-width: 150px; }
+.sim-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 4px;
+  padding-top: 10px; border-top: 1px solid var(--border); }
+.sim-actions #simRunBtn { margin-right: 6px; }
+.sim-presets-label { font-size: 12px; }
+.sim-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.sim-player { margin-top: 10px; }
+.sim-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.sim-controls .sim-scrub { flex: 1 1 180px; width: auto; padding: 0; }
+.sim-controls .sim-clock { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 70px; }
+.sim-speed .is-active { border-color: var(--text); color: var(--text); }
+.sim-steps { list-style: none; margin: 6px 0 12px; padding: 0; max-height: 260px; overflow: auto;
+  border: 1px solid var(--border); border-radius: var(--r-sm); }
+.sim-steps li + li { border-top: 1px solid var(--border); }
+.sim-step { display: flex; justify-content: flex-start; align-items: baseline; gap: 10px; width: 100%; text-align: left; background: none; border: 0;
+  padding: 6px 10px; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; border-radius: 0; }
+.sim-step.is-past { color: var(--text); }
+.sim-step.is-current { color: var(--text); background: var(--surface-2); box-shadow: inset 3px 0 0 var(--text); }
+.sim-step .sim-t { font-variant-numeric: tabular-nums; min-width: 64px; color: var(--text-muted); }
+.sim-step .sim-code { font-variant-numeric: tabular-nums; color: var(--info); min-width: 36px; }
+.sim-warnings .callout { padding: 8px 12px; border-radius: var(--r-sm); margin: 0 0 6px; font-size: 13px;
+  border: 1px solid var(--warn-bd); background: var(--warn-soft); color: var(--warn); }
+.sim-warnings .callout.info { border-color: var(--info-bd); background: var(--info-soft); color: var(--info); }
+.sim-why td { vertical-align: top; }
+.sim-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.sim-step .sim-text { display: flex; flex-direction: column; }
+.sim-step .sim-detail { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+.h-replay { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+
+/* Interactive simulation (#58). */
+.sim-form .sim-ups { min-width: 0; }
+.sim-ups-name { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.sim-live { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sim-live .sim-clock { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums;
+  min-width: 82px; }
+.sim-actions-presets { border-top: 0; padding-top: 4px; }
+.sim-log-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.sim-log-head h4 { margin: 8px 0 4px; }
+.sim-step.sev-critical .sim-text { color: var(--crit); }
+.sim-step.sev-warning .sim-code { color: var(--warn); }

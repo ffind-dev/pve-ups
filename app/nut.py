@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import socket
 from datetime import datetime, timezone
 from typing import Optional
@@ -45,6 +46,9 @@ VAR_RUNTIME = "battery.runtime"  # SECONDS remaining (not minutes)
 VAR_LOAD = "ups.load"            # percent of rated capacity (informational)
 VAR_REALPOWER = "ups.realpower"  # watts (informational; many USB units omit it, #47)
 VAR_REALPOWER_NOMINAL = "ups.realpower.nominal"  # rated watts, for the estimate
+VAR_INPUT_VOLTAGE = "input.voltage"                  # volts (informational, #52)
+VAR_INPUT_VOLTAGE_NOMINAL = "input.voltage.nominal"  # volts
+VAR_TEST_RESULT = "ups.test.result"                  # free text, e.g. "Done and passed"
 VAR_MFR = "device.mfr"
 VAR_MODEL = "device.model"
 VAR_MFR_LEGACY = "ups.mfr"       # pre-2.8 drivers
@@ -284,6 +288,16 @@ def _apply_variables(state: UpsState, variables: dict[str, str]) -> None:
     rated = _coerce_float(variables.get(VAR_REALPOWER_NOMINAL))
     if rated is not None and rated > 0:
         state.power_nominal_w = int(round(rated))
+    # isfinite: "inf" parses as a float, and one non-finite value in /api/status makes the
+    # JSON encoder refuse the whole answer. Only these two informational fields — the
+    # values the triggers read are parsed as they always were.
+    volts = _coerce_float(variables.get(VAR_INPUT_VOLTAGE))
+    if volts is not None and math.isfinite(volts) and volts >= 0:
+        state.input_voltage = round(volts, 1)
+    volts = _coerce_float(variables.get(VAR_INPUT_VOLTAGE_NOMINAL))
+    if volts is not None and math.isfinite(volts) and volts > 0:
+        state.input_voltage_nominal = round(volts, 1)
+    state.test_result = (variables.get(VAR_TEST_RESULT) or "").strip() or None
     runtime_s = _coerce_float(variables.get(VAR_RUNTIME))
     if runtime_s is not None:
         # NUT reports seconds. Round *down* so a threshold fires a moment early rather

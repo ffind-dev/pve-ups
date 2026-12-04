@@ -136,6 +136,10 @@
     thead th { color: var(--text-muted); font-weight: 600; font-size: 12px;
                border-bottom: 1px solid var(--border-strong); }
     tbody tr:last-child td { border-bottom: none; }
+    .evref td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .evref td:nth-child(2) { width: 32%; }
+    .evref .pill { margin-top: 4px; }
+    .evref tr:target td { background: var(--warn-soft); }
 
     .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px;
             border-radius: var(--r-pill); font-size: 12px; font-weight: 650;
@@ -167,7 +171,7 @@
   <header class="topbar">
     <span class="brand">
       <svg class="mark icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 8.5 8 11 4.6-2.5 8-6 8-11V5l-8-3z"/></svg>
-      PVE-UPS <span class="sub">User Manual · v4.4.0</span>
+      PVE-UPS <span class="sub">User Manual · v4.5.0</span>
     </span>
     <span class="spacer"></span>
     <a class="btn" href="https://github.com/ffind-dev/pve-ups" target="_blank"
@@ -196,6 +200,7 @@
         <li><a href="#monitoring">Monitoring / REST</a></li>
         <li><a href="#updates">Updates &amp; operation</a></li>
         <li><a href="#faq">Troubleshooting</a></li>
+        <li><a href="#events">Event reference</a></li>
         <li><a href="#changelog">Changelog</a></li>
       </ol>
     </nav>
@@ -1057,8 +1062,10 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
         <h4 id="cluster-sites-prereq">Before you switch it on</h4>
         <ul>
           <li><b>A quorum vote at a third location</b>: a QDevice or witness node, and with Ceph
-          a tiebreaker monitor (stretch mode). Without it the remaining room loses quorum, HA
-          fences its nodes and Ceph stops all IO — nothing PVE-UPS can fix.</li>
+          a tiebreaker monitor (stretch mode). Without it the remaining room would lose
+          quorum — HA would fence its nodes and Ceph would stop all IO — so PVE-UPS never
+          leaves it running alone: every outage then becomes a full, prepared shutdown (see
+          <a href="#cluster-sites-quorum">below</a>).</li>
           <li><b>PVE-UPS runs outside the cluster</b>, at that third location — the
           <a href="#docker">Docker image</a> on the QDevice host, for example. Inside, it would
           go down with its room. The settings enforce this.</li>
@@ -1073,7 +1080,9 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
 
         <h4 id="cluster-sites-when">What happens when</h4>
         <p>A room counts as <i>complete</i> when every node of it is online and every UPS
-        feeding it is on mains. That is checked live when a UPS triggers, not remembered.</p>
+        feeding it is on mains. That is checked live when a UPS triggers, not remembered. A
+        complete room alone is not enough, though: the nodes left running must also keep
+        the cluster quorate.</p>
         <table>
           <thead><tr><th>Situation</th><th>Result</th></tr></thead>
           <tbody>
@@ -1089,8 +1098,37 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
                 <td><b>Full</b>: unknown is not “on mains”</td></tr>
             <tr><td>Room A is back (after the re-arm), then room B fails</td>
                 <td><b>Partial</b>, the other way round</td></tr>
+            <tr><td>Room A fails, room B is complete but has no quorum on its own (no QDevice,
+                or most Ceph monitors are in room A)</td>
+                <td><b>Full</b>: the rest would be fenced</td></tr>
           </tbody>
         </table>
+
+        <h4 id="cluster-sites-quorum">Quorum of the nodes left running</h4>
+        <p>Before a partial outage is allowed, PVE-UPS counts what would stay up: every node of
+        the cluster that is online and not going down — nodes without a site or without a
+        host card here included, and the rooms that already failed earlier in the same
+        outage excluded. Two majorities must hold:</p>
+        <ul>
+          <li><b>Corosync</b>: more than half of all votes. The votes per node come from the
+          cluster configuration (<code>quorum_votes</code>); a <b>connected</b> QDevice adds
+          one. A QDevice that is set up still counts among the votes corosync expects — one on
+          an even node count, one fewer than the nodes on an odd one — so a QDevice that lost
+          its qnetd makes the majority harder to reach, never easier.</li>
+          <li><b>Ceph</b>: more than half of the monitors. A monitor that is no node of the
+          cluster (a stretch tiebreaker) counts as up.</li>
+        </ul>
+        <p>If either would be lost, the rest of the cluster is prepared and shut down as a
+        whole — the event says <i>“the rest would lose quorum - full shutdown”</i>. Example:
+        three nodes, each in its own room. The first room to fail goes down alone (two of
+        three votes remain); when the second fails, the last node would be on its own, so it
+        is shut down with full preparation instead of being fenced. Where the votes per node
+        cannot be read, every node counts one vote; a QDevice whose state cannot be read counts
+        as no vote, so a doubt ends in the full shutdown. The votes and the QDevice state come
+        from the last cluster check (the self-test), while which nodes are online is read live
+        when the outage happens. The QDevice's qnetd must run at the third location, powered
+        independently of the sites' UPS devices. Both are read only for clusters with sites, on a
+        budget of their own, and need <code>Sys.Audit</code> on <code>/</code>, which a cluster token has anyway.</p>
         <p>In doubt the answer is always the full, prepared shutdown: the failing room goes
         down either way, and preparing the rest is the choice that cannot leave a room dying
         unprepared. A room that only goes on battery, without triggering yet, changes
@@ -1105,12 +1143,52 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
           of this cluster” by itself once two sites exist, and “This host” is unavailable on
           nodes with a site.</li>
           <li>Run the self-test. It checks the shutdown policy, the HA disarm, two rooms on the
-          same UPS, the Ceph monitor majority without each room, the re-arm, and whether the
-          appliance seems to run inside the cluster after all.</li>
+          same UPS, the corosync quorum and the Ceph monitor majority without each room, the
+          re-arm, and whether the appliance seems to run inside the cluster after all.</li>
           <li>Press <b>“Test shutdown”</b>: it spells out per room what would happen.</li>
         </ol>
         <p class="muted">“Shut the whole cluster down as a unit” is locked while sites are set
         — the rooms decide that now. With fewer than two sites nothing changes.</p>
+
+        <h3 id="simulation">Simulating an outage</h3>
+        <p>The <b>Simulation</b> tab (between History and Settings) answers “what happens if …?”
+        before it happens — <b>with the real shutdown logic</b>. It is not a model of the
+        engine: it is a second copy of the engine itself, built from your configuration and
+        run in a sandbox, poll by poll. Every trigger, stage, cluster preparation and site
+        failover decision is made by exactly the code a real outage runs through.</p>
+        <ol>
+          <li>Set each UPS to <i>Mains</i>, <i>On battery</i>, <i>Battery low</i> or
+          <i>Unreachable</i>, or pick a preset (everything, one site alone, the first UPS
+          unreachable), and press <b>“Start simulation”</b>.</li>
+          <li>The clock runs at 10×, 60× or 300×; <b>“Next event”</b> jumps to the next thing
+          the appliance does (at most 30 simulated minutes), <b>“+1 min”</b> and
+          <b>“+5 min”</b> step ahead.</li>
+          <li>Switch any UPS at any moment — for example on battery first and unreachable two
+          minutes later, or back on mains before the trigger. The engine reacts as it would
+          for real.</li>
+          <li><b>“Start over”</b> begins again at once with the UPS states as they are set;
+          <b>“End simulation”</b> returns to the start, ready for a new scenario.</li>
+        </ol>
+        <p>The power-feed diagram shows the state at each moment: lines on battery and
+        triggered, the cluster prepared, each stage with its number, hosts that are off greyed
+        out. Below it, <b>“What the appliance would write”</b> lists the events of the run —
+        the same subjects and <a href="#events">codes</a> the event log would show. Click one
+        to see that moment, “Back to now” returns. <b>“Why each host”</b> says for every host
+        whether it went down, in which stage and why, or which feed it is still waiting for.
+        Warnings point out a run in which the appliance shuts down its own node while others
+        keep running, or the nodes left running lose quorum.</p>
+        <p><b>What is simulated and what is not:</b> the sandbox runs <b>armed</b>, as a real
+        outage would, whatever the dry-run switch says. Shutdown commands are answered as
+        accepted and the cluster preparation as successful; the cluster itself (nodes, votes,
+        monitors, guests) is the one the last self-test saw — run the self-test first. A UPS on
+        battery drains linearly from the runtime and charge it reports right now, says
+        “battery low” with two minutes left, and recovers slowly on mains. Failing shutdown
+        commands and a failing preparation are not simulated.</p>
+        <p class="muted">Nothing is sent to any host and nothing is written to the event log; a
+        simulation is dropped after 30 minutes without use. While a real outage is being
+        handled there is no simulation: a running one is ended and a new one refused until
+        mains are back, so the appliance does nothing but the outage. “Test shutdown (dry-run)” under
+        Actions still writes its one-line summary to the event log and the webhooks.</p>
       </section>
 
       <section class="card" id="failsafe">
@@ -1283,7 +1361,12 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
           is the “Runtime below” trigger that UPS actually uses, so you can see how close an
           outage came to it. Where the UPS has a power value (see
           <a href="#snmp">section 5</a>), a third panel shows it in watts, and the outage
-          table adds the peak power to the highest load.</li>
+          table adds the peak power to the highest load. Where a <b>NUT</b> device reports the
+          <b>input voltage</b>, a further panel shows it — the lowest value per point, so a sag
+          before a switch to battery stays visible. The dashboard card shows it next to its
+          nominal value, together with the result of the UPS's own battery test. SNMP cards
+          do not deliver it yet: one more object in the standard query could make a v1 or
+          non-conforming agent refuse the whole poll.</li>
           <li><b>All</b> (with more than one UPS): one measure for every UPS in a single
           chart, and a status strip per UPS underneath.</li>
           <li>The <b>outage table</b> lists every stretch on battery in the period — start,
@@ -1303,6 +1386,23 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         <b>A new installation records from the start; after an update from an earlier
         version it stays off</b> until you switch it on, so an update never starts writing
         to a disk nobody sized for it.</p>
+
+        <h4 id="history-replay">Replaying an outage</h4>
+        <p>Every outage since 4.5.0 is recorded with what it takes to redraw it: the topology
+        as it was when the outage began (UPS, hosts, feeds, order, sites — ids and names, no
+        URLs or secrets) and every event with its <a href="#events">code</a>, plus the UPS,
+        host and cluster states whenever they changed. <b>“▶ Replay”</b> in the outage table
+        plays it back in the player of the <a href="#simulation">simulation</a>: the
+        power-feed diagram at each moment, the real clock time, the event log beside it with
+        real timings (“shutdown sent … · 0.3 s”), and “Why each host” at the end.
+        <b>“Export recording (JSON)”</b> downloads the recording, for a support question or a bug
+        report.</p>
+        <p class="muted">Recorded in <code>trace.db</code> next to the history, in the
+        background like it, kept as long as it and cleared with it — and only while the
+        history is switched on. Right before the
+        appliance shuts down its own host, what is still queued is written — waiting at most
+        one second. After the restart the recording notes it and closes the outage once
+        mains are back. Outages from before 4.5.0 have no recording.</p>
 
         <h3 id="webhook">Webhook notifications</h3>
         <p>Optionally, every notable event is pushed to a URL of your choice via HTTP POST
@@ -1358,8 +1458,12 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
             UPS/host summary, as text lines or as a JSON object</td></tr>
             <tr><td><code>{{status_json}}</code></td><td>the complete
             <code>/api/status</code> snapshot as JSON</td></tr>
-            <tr><td><code>{{timestamp}}</code> / <code>{{version}}</code></td><td>time of
-            the event (UTC) and the appliance version</td></tr>
+            <tr><td><code>{{timestamp}}</code> / <code>{{timestamp_utc}}</code></td><td>time
+            of the event, ISO 8601 — in the appliance's time zone with its offset, or in
+            UTC</td></tr>
+            <tr><td><code>{{version}}</code></td><td>the appliance version</td></tr>
+            <tr><td><code>{{event_code}}</code></td><td>the fixed event code, see the
+            <a href="#events">event reference</a> (empty for the test notification)</td></tr>
           </tbody>
         </table>
         <p>This is plain replacement, not an expression language: there are no loops and no
@@ -1414,6 +1518,25 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         reports the HTTP result of the target, so a wrong URL shows up immediately.</p>
         <p class="muted">Notifications are best-effort: an unreachable target is logged and
         never affects the shutdown logic.</p>
+
+        <h3 id="email">E-mail notifications</h3>
+        <p>Under <i>Settings → Notifications → E-mail</i> any number of mail targets can be
+        added next to the webhooks: SMTP server and port, encryption (<b>STARTTLS</b>, usually
+        587; <b>TLS</b> from the start, usually 465; <b>none</b> only for a relay in the local
+        network), certificate verification (on by default), an optional login, the sender and
+        one or more recipients. The same <b>level filter</b> and <b>configuration hints</b>
+        switch as for the webhooks apply. The mail is plain text: the severity and subject,
+        the details, and the same facts the webhooks carry, led by the
+        <a href="#events">event code</a> (also in the header <code>X-PVE-UPS-Event</code>).
+        The password is masked like every other secret and kept when the settings are saved
+        unchanged.</p>
+        <p><b>Never on the shutdown path:</b> a mail is only put on a queue, and a background
+        worker sends it. A mail server that cannot be reached during an outage — the network
+        may be on battery too — costs that mail, not battery time. A mail is tried four times
+        over about 12 minutes, then dropped; the first failure of a series is written to the
+        event log (<a href="#ev-5021">5021</a>) and marked on the card. What is still queued
+        when the appliance shuts down its own host is lost. <b>“Send test mail”</b> sends one
+        directly with the values entered and reports the server's answer.</p>
       </section>
 
       <section class="card" id="updates">
@@ -1431,7 +1554,9 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         <p class="muted">Note: the timezone (System section, e.g. <code>Europe/Berlin</code>)
         should be set, otherwise the container runs in UTC. The <b>self-test start time</b>
         is interpreted in this local time; after setting the timezone the service restarts
-        briefly.</p>
+        briefly. Every time in the interface — event log, history, last poll — and in the
+        notifications is shown in this zone as <code>2026-12-04 08:29:13</code>, whatever
+        language or region the browser is set to.</p>
         <h3>Self-test of the target connections</h3>
         <p>The appliance checks on its own whether the API token and its power-management
         privilege still work per host — <code>Sys.PowerMgmt</code> on Proxmox VE,
@@ -1612,11 +1737,168 @@ systemctl start pve-usv-agent.service</code></pre>
         intentional and keeps updates of existing installations compatible.</p>
       </section>
 
+      <section class="card" id="events">
+        <h2 class="sec"><span class="n">12</span> Event reference</h2>
+        <p>Every entry in the event log and every notification carries a fixed <b>event
+        code</b>. The subject line names the UPS, host or cluster and may be worded
+        differently in a later release; the code stays the same and is never reused. A
+        webhook receiver can filter on it (<code>event_code</code> in the JSON format,
+        <code>{{event_code}}</code> in a custom template, an <i>Event</i> line in every other
+        format), and the code in the event log links straight to its entry here.</p>
+        <p class="muted">Ranges: 1xxx UPS and power · 2xxx hosts and the shutdown · 30xx cluster
+        preparation · 31xx cluster checks · 32xx site failover · 4xxx self-test and
+        configuration · 5xxx the appliance. The severity shown is the usual one; where it
+        depends on the situation, both are named.</p>
+        <h3>UPS and power</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Event</th><th>Meaning and what to do</th></tr></thead>
+          <tbody>
+            <tr id="ev-1001"><td><b>1001</b></td><td>Power outage — UPS on battery<br><span class="pill warn">warning</span></td><td>A UPS reports that it runs on battery. Nothing is shut down yet — the triggers decide when. No action needed; watch the dashboard.</td></tr>
+            <tr id="ev-1002"><td><b>1002</b></td><td>Mains power restored<br><span class="pill ">info</span></td><td>The UPS is back on mains. Hosts that were not shut down stay up; the appliance re-arms after the configured time on mains.</td></tr>
+            <tr id="ev-1003"><td><b>1003</b></td><td>UPS armed the shutdown trigger<br><span class="pill warn">warning</span></td><td>A trigger of this UPS fired (runtime, charge, time on battery, battery low or communication loss). The detail lists the readings that armed it — keep it for the post-mortem. Every host fed by this UPS is now due, subject to its AND/OR policy.</td></tr>
+            <tr id="ev-1004"><td><b>1004</b></td><td>On-battery timer restored after a restart<br><span class="pill warn">warning</span></td><td>After a restart the appliance found an on-battery timer from before. It continues only once this UPS answers a poll again; nothing read from the state file shuts anything down on its own.</td></tr>
+            <tr id="ev-1010"><td><b>1010</b></td><td>Network connection to the UPS lost<br><span class="pill warn">warning</span></td><td>One poll of the UPS went unanswered. Logged quietly: a single lost packet is no outage. Repeated losses raise 1012.</td></tr>
+            <tr id="ev-1011"><td><b>1011</b></td><td>Network connection to the UPS restored<br><span class="pill ">info</span></td><td>The UPS answers again after a loss of connection. Notified only when the loss had been reported.</td></tr>
+            <tr id="ev-1012"><td><b>1012</b></td><td>UPS unreachable<br><span class="pill warn">warning</span></td><td>The UPS has not answered for the configured number of polls. Fail-safe: this is an alarm, not a shutdown. Check the network path, the address and the SNMP community or NUT login (UPS test button).</td></tr>
+            <tr id="ev-1013"><td><b>1013</b></td><td>UPS answers, but cannot be read<br><span class="pill warn">warning</span></td><td>The UPS answers, but without a usable reading — for example missing OIDs or a NUT driver without data. Treated as unreachable, and never as a reason to shut down. Use the UPS test button to see what it delivers; try another MIB profile.</td></tr>
+            <tr id="ev-1014"><td><b>1014</b></td><td>UPS unreachable — trigger stays latched<br><span class="pill warn">warning</span></td><td>The UPS became unreachable after its trigger had already fired. The trigger stays set; the shutdown continues.</td></tr>
+            <tr id="ev-1015"><td><b>1015</b></td><td>UPS unreachable — restored countdown on hold<br><span class="pill warn">warning</span></td><td>The UPS is unreachable right after a restart that restored an on-battery timer. Nothing is shut down on the strength of the old timer until a poll confirms the outage is still going.</td></tr>
+            <tr id="ev-1016"><td><b>1016</b></td><td>UPS unreachable — countdown continues<br><span class="pill warn">warning</span></td><td>The UPS became unreachable during a confirmed outage. With “Continue the shutdown on loss” the on-battery countdown keeps running on the local clock and fires when it expires.</td></tr>
+            <tr id="ev-1017"><td><b>1017</b></td><td>UPS unreachable — shutdown on prolonged loss<br><span class="pill warn">warning</span></td><td>The UPS is unreachable with no outage confirmed, and “shutdown on prolonged communication loss” is set: if it stays silent for that long, a shutdown follows. Fix the connection, or clear the setting if that is not wanted.</td></tr>
+          </tbody>
+        </table>
+        <h3>Hosts and the shutdown</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Event</th><th>Meaning and what to do</th></tr></thead>
+          <tbody>
+            <tr id="ev-2001"><td><b>2001</b></td><td>Shutdown sent to a host<br><span class="pill warn">warning</span></td><td>The host accepted the shutdown command. The detail names the trigger that made it due.</td></tr>
+            <tr id="ev-2002"><td><b>2002</b></td><td>Host shutdown failed — retrying<br><span class="pill warn">warning</span></td><td>The shutdown command failed (unreachable, token refused, timeout). The next poll tries again, up to the attempt limit.</td></tr>
+            <tr id="ev-2003"><td><b>2003</b></td><td>Host shutdown failed<br><span class="pill crit">critical</span></td><td>Every attempt failed — this machine is still running. Shut it down by hand if the battery allows; afterwards check the token (self-test) and the API URL.</td></tr>
+            <tr id="ev-2004"><td><b>2004</b></td><td>Dry-run: shutdown would be triggered<br><span class="pill crit">critical</span></td><td>Dry-run is on: this host would have been shut down now, but nothing was sent. Expected while testing; switch dry-run off under Settings when ready.</td></tr>
+            <tr id="ev-2005"><td><b>2005</b></td><td>Host shutdown aborted<br><span class="pill warn">warning / critical</span></td><td>A host was due, but its feeding UPS devices recovered before the command went out (warning), or the shutdown was given up (critical). The detail says which.</td></tr>
+            <tr id="ev-2010"><td><b>2010</b></td><td>Test shutdown executed<br><span class="pill warn">warning</span></td><td>“Test shutdown” was pressed: the event lists the order, the cluster steps and the per-site outcome. Nothing is shut down.</td></tr>
+            <tr id="ev-2011"><td><b>2011</b></td><td>Appliance re-armed<br><span class="pill ">info</span></td><td>Mains have been back long enough (or the state was reset): every latch of the last outage is released and the appliance watches for the next one.</td></tr>
+          </tbody>
+        </table>
+        <h3>Cluster preparation</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Event</th><th>Meaning and what to do</th></tr></thead>
+          <tbody>
+            <tr id="ev-3001"><td><b>3001</b></td><td>Cluster: preparing for shutdown<br><span class="pill warn">warning</span></td><td>The first node of the cluster is due: HA is disarmed, guests are stopped and Ceph flags set as configured, before any node is told to power off.</td></tr>
+            <tr id="ev-3002"><td><b>3002</b></td><td>Cluster: preparation done<br><span class="pill warn">warning</span></td><td>Every preparation step was verified. The nodes are shut down next.</td></tr>
+            <tr id="ev-3003"><td><b>3003</b></td><td>Cluster: preparation failed<br><span class="pill crit">critical</span></td><td>A preparation step did not succeed or could not be verified; the detail names it. Without “abort on failure” the nodes are shut down anyway. After the outage check the token privileges and use “Restore cluster”.</td></tr>
+            <tr id="ev-3004"><td><b>3004</b></td><td>Dry-run: cluster would be prepared<br><span class="pill warn">warning</span></td><td>Dry-run is on: this is what the preparation would have done. Nothing was changed.</td></tr>
+            <tr id="ev-3005"><td><b>3005</b></td><td>Cluster: nothing to prepare<br><span class="pill ">info</span></td><td>The cluster is due, but none of the preparation switches applies (no Ceph, no HA disarm, no guest stop).</td></tr>
+            <tr id="ev-3006"><td><b>3006</b></td><td>Cluster: shutdown aborted<br><span class="pill crit">critical</span></td><td>The preparation failed and “abort on failure” is on, so no node of this cluster is shut down. Decide by hand — the battery is still running down.</td></tr>
+            <tr id="ev-3007"><td><b>3007</b></td><td>Cluster: only part of the cluster is shut down<br><span class="pill crit">critical</span></td><td>Only some nodes are due and “shut the whole cluster down as a unit” is off, so the others keep running with HA disarmed or Ceph flags set. Usually wanted is the unit switch, or site failover.</td></tr>
+            <tr id="ev-3008"><td><b>3008</b></td><td>Cluster not reachable for preparation<br><span class="pill crit">critical</span></td><td>The cluster could not be inspected when its first node became due, so nothing was prepared. With “abort on failure” the node is held back, otherwise it goes down unprepared.</td></tr>
+            <tr id="ev-3009"><td><b>3009</b></td><td>Cluster preparation does not apply<br><span class="pill ">info</span></td><td>The host is marked as a cluster member, but its API reports a standalone node. It is shut down normally. Untick “this host belongs to a cluster”.</td></tr>
+            <tr id="ev-3010"><td><b>3010</b></td><td>Cluster: guest shutdown skipped<br><span class="pill warn">warning / critical</span></td><td>The cluster-wide guest stop did not run — guest list unreadable, own guest unknown, or HA not disarmed. Critical with Ceph (guests keep writing while storage goes away), a warning without.</td></tr>
+            <tr id="ev-3011"><td><b>3011</b></td><td>Cluster still prepared for shutdown<br><span class="pill warn">warning</span></td><td>At start-up the cluster still carries Ceph maintenance flags or a disarmed HA from an earlier outage. Use “Restore cluster” once all nodes are back.</td></tr>
+            <tr id="ev-3012"><td><b>3012</b></td><td>Cluster restored<br><span class="pill warn">warning</span></td><td>“Restore cluster” cleared the Ceph flags and re-armed HA.</td></tr>
+            <tr id="ev-3013"><td><b>3013</b></td><td>Cluster restore failed<br><span class="pill crit">critical</span></td><td>“Restore cluster” could not clear every flag or re-arm HA; the detail names the step. Check the token privileges or finish by hand (<code>ceph osd unset</code>, <code>ha-manager arm-ha</code>).</td></tr>
+          </tbody>
+        </table>
+        <h3>Cluster checks (self-test)</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Event</th><th>Meaning and what to do</th></tr></thead>
+          <tbody>
+            <tr id="ev-3101"><td><b>3101</b></td><td>Cluster check ok<br><span class="pill ">info</span></td><td>The self-test checked the cluster and found nothing to report.</td></tr>
+            <tr id="ev-3102"><td><b>3102</b></td><td>Cluster: token privileges incomplete<br><span class="pill warn">warning</span></td><td>The token lacks a privilege that a ticked cluster option needs; the detail names it. Grant it as described in section 4.</td></tr>
+            <tr id="ev-3103"><td><b>3103</b></td><td>Cluster: Ceph flags enabled, but no Ceph found<br><span class="pill warn">warning</span></td><td>“Set Ceph maintenance flags” is ticked, but the cluster runs no Ceph. Untick it.</td></tr>
+            <tr id="ev-3104"><td><b>3104</b></td><td>Cluster: no quorum<br><span class="pill warn">warning</span></td><td>The cluster has no quorum right now. A shutdown would still be sent, but preparation steps may fail. Check corosync.</td></tr>
+            <tr id="ev-3105"><td><b>3105</b></td><td>Cluster: not every node is a configured target<br><span class="pill warn">warning</span></td><td>The API names nodes that no host entry here shuts down. Add them, or accept that they keep running.</td></tr>
+            <tr id="ev-3106"><td><b>3106</b></td><td>Cluster: Ceph maintenance flags still set<br><span class="pill warn">warning</span></td><td>Ceph maintenance flags are still set from an earlier preparation. Use “Restore cluster”.</td></tr>
+            <tr id="ev-3107"><td><b>3107</b></td><td>Cluster: HA is still disarmed<br><span class="pill warn">warning</span></td><td>HA is still disarmed — no fencing, no recovery cluster-wide. Use “Restore cluster”.</td></tr>
+            <tr id="ev-3108"><td><b>3108</b></td><td>Cluster: HA disarm not available<br><span class="pill warn">warning</span></td><td>“Disarm HA” is ticked, but this Proxmox VE has no disarm-ha (it needs 9.2+). The rest of the preparation still works.</td></tr>
+            <tr id="ev-3109"><td><b>3109</b></td><td>Cluster: HA shutdown_policy<br><span class="pill warn">warning</span></td><td>The datacenter's HA shutdown_policy decides what happens to HA guests when a node is shut down with HA armed; the detail explains the current one.</td></tr>
+            <tr id="ev-3110"><td><b>3110</b></td><td>Cluster: nodes fed by different UPS devices<br><span class="pill warn">warning</span></td><td>The nodes of one cluster hang on different UPS devices, so they become due at different times. Intended for two rooms (then set sites); otherwise check the assignment.</td></tr>
+            <tr id="ev-3111"><td><b>3111</b></td><td>Cluster: a switch is not set the same on every node<br><span class="pill warn">warning</span></td><td>A cluster switch is ticked on some host cards and not on others. It acts on the whole cluster, and the appliance applies it if any node has it. Set it the same everywhere.</td></tr>
+            <tr id="ev-3112"><td><b>3112</b></td><td>Cluster: nodes left out of the cluster handling<br><span class="pill warn">warning</span></td><td>Hosts configured here belong to the cluster according to the API, but “this host belongs to a cluster” is not ticked on them, so the preparation ignores them.</td></tr>
+            <tr id="ev-3113"><td><b>3113</b></td><td>Cluster: the guest list cannot be read<br><span class="pill warn">warning</span></td><td>The cluster's guest list cannot be read (missing VM.Audit), so the guests cannot be stopped before the nodes go down.</td></tr>
+            <tr id="ev-3114"><td><b>3114</b></td><td>Cluster: this appliance&#x27;s own guest is unknown<br><span class="pill warn">warning</span></td><td>The appliance cannot tell which guest it runs in, so the cluster-wide guest stop is held back — it would stop itself. Select it under Settings → Appliance, or choose “not a guest of this cluster”.</td></tr>
+            <tr id="ev-3115"><td><b>3115</b></td><td>Cluster: this appliance runs on Ceph storage<br><span class="pill warn">warning</span></td><td>The appliance's own disk lives on Ceph. Once the Ceph flags are set and nodes go down, it can freeze before it finishes. Move it to local storage.</td></tr>
+            <tr id="ev-3116"><td><b>3116</b></td><td>Cluster: the appliance&#x27;s node is not &#x27;this host&#x27;<br><span class="pill warn">warning</span></td><td>The node carrying the appliance is not marked “this host”, so it is not forced to go last. Selecting the guest under Settings → Appliance sets it.</td></tr>
+            <tr id="ev-3117"><td><b>3117</b></td><td>Cluster: storage check unavailable<br><span class="pill ">info</span></td><td>Without Datastore.Audit it cannot be checked whether the appliance lives on Ceph. Everything else works.</td></tr>
+            <tr id="ev-3118"><td><b>3118</b></td><td>Cluster: MON nodes are not shut down last<br><span class="pill warn">warning</span></td><td>Nodes carrying a Ceph monitor are not the last ones in the shutdown order. Raise their “order”.</td></tr>
+          </tbody>
+        </table>
+        <h3>Site failover</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Event</th><th>Meaning and what to do</th></tr></thead>
+          <tbody>
+            <tr id="ev-3201"><td><b>3201</b></td><td>Site failover: partial outage<br><span class="pill warn">warning</span></td><td>One site failed and another stays complete and quorate: only the due nodes go down, HA keeps running and moves the guests. Nothing is prepared.</td></tr>
+            <tr id="ev-3202"><td><b>3202</b></td><td>Site failover: no complete site left<br><span class="pill warn">warning</span></td><td>No site would stay up complete (all on battery, a node offline, a UPS unknown): the cluster is prepared and shut down as a whole.</td></tr>
+            <tr id="ev-3203"><td><b>3203</b></td><td>Site failover: the rest would lose quorum<br><span class="pill warn">warning</span></td><td>A complete site would remain, but the nodes left running would lose corosync quorum or the Ceph monitor majority — HA would fence them. The cluster is prepared and shut down as a whole instead. Also when the cluster's node list is not known, so the votes cannot be counted at all.</td></tr>
+            <tr id="ev-3210"><td><b>3210</b></td><td>Site failover is off<br><span class="pill crit">critical</span></td><td>Sites are set, but the appliance is not marked as running outside the cluster (or a node with a site carries “this host”). Site failover stays off until that is fixed.</td></tr>
+            <tr id="ev-3211"><td><b>3211</b></td><td>Appliance seems to run inside the cluster<br><span class="pill crit">critical</span></td><td>A guest of the cluster carries this appliance's host name. Inside the cluster it would go down with its site. Run it at a third location.</td></tr>
+            <tr id="ev-3212"><td><b>3212</b></td><td>Two sites share their UPS devices<br><span class="pill warn">warning</span></td><td>Two sites hang on the same UPS devices, so they always fail together. Assign each site the UPS that really feeds it.</td></tr>
+            <tr id="ev-3213"><td><b>3213</b></td><td>Site failover: HA shutdown_policy<br><span class="pill warn">warning</span></td><td>With site failover, HA guests of a failing site follow the datacenter's shutdown_policy; <code>migrate</code> is recommended.</td></tr>
+            <tr id="ev-3214"><td><b>3214</b></td><td>Site failover: a full outage cannot be prepared<br><span class="pill warn">warning</span></td><td>A full outage starts with disarming HA, which needs Proxmox VE 9.2+ and “Disarm the HA manager” on the host cards.</td></tr>
+            <tr id="ev-3215"><td><b>3215</b></td><td>Site failover: automatic re-arm is off<br><span class="pill warn">warning</span></td><td>Without the automatic re-arm a site that went down stays “down” until a manual reset, so a later failure of the other site is always a full shutdown.</td></tr>
+            <tr id="ev-3216"><td><b>3216</b></td><td>Ceph loses its quorum without a site<br><span class="pill warn">warning</span></td><td>Without this site fewer than half of the Ceph monitors remain, so its failure is always a full shutdown. Add a tiebreaker monitor at a third location (stretch mode).</td></tr>
+            <tr id="ev-3217"><td><b>3217</b></td><td>The rest has no quorum without a site<br><span class="pill warn">warning</span></td><td>Without this site the remaining nodes hold no majority of the corosync votes, so its failure is always a full shutdown. Add a vote at a third location: a QDevice or a witness node.</td></tr>
+            <tr id="ev-3218"><td><b>3218</b></td><td>Partial outages add up<br><span class="pill ">info</span></td><td>With three or more sites, partial outages add up: once the nodes left running would lose quorum, the rest is prepared and shut down as a whole.</td></tr>
+            <tr id="ev-3219"><td><b>3219</b></td><td>Nodes without a site<br><span class="pill ">info</span></td><td>These nodes carry no site and never count as able to carry the cluster — right for a witness. Give a full node the site it stands in.</td></tr>
+          </tbody>
+        </table>
+        <h3>Self-test and configuration</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Event</th><th>Meaning and what to do</th></tr></thead>
+          <tbody>
+            <tr id="ev-4001"><td><b>4001</b></td><td>Self-test of a host ok<br><span class="pill ">info</span></td><td>The token of this host was accepted and holds the power-management privilege.</td></tr>
+            <tr id="ev-4002"><td><b>4002</b></td><td>Self-test of a host failed<br><span class="pill warn">warning / critical</span></td><td>The self-test could not log in or the token lacks the power-management privilege — a real outage would fail here. The detail names the cause.</td></tr>
+            <tr id="ev-4003"><td><b>4003</b></td><td>Host: node name does not match the API<br><span class="pill warn">warning / critical</span></td><td>The node name of the entry differs from the node behind the API URL. Critical where several entries share one URL (the name then addresses the node), otherwise only a warning.</td></tr>
+            <tr id="ev-4004"><td><b>4004</b></td><td>Host: unknown UPS assignment<br><span class="pill crit">critical</span></td><td>A host points at a UPS that is no longer configured, so that feed is ignored. Correct the assignment on the host card.</td></tr>
+            <tr id="ev-4005"><td><b>4005</b></td><td>Incomplete configuration<br><span class="pill warn">warning / critical</span></td><td>An enabled UPS, host or webhook is missing a required setting (address, token, URL); the detail names it.</td></tr>
+            <tr id="ev-4006"><td><b>4006</b></td><td>Several hosts share one API URL<br><span class="pill warn">warning</span></td><td>Several hosts use the same API URL. A node that is already off cannot forward the shutdown for the others — give every node its own URL.</td></tr>
+            <tr id="ev-4007"><td><b>4007</b></td><td>Setting out of range — corrected<br><span class="pill warn">warning</span></td><td>A stored value was outside its allowed range and was corrected on load; the detail names the value in use. Check it under Settings.</td></tr>
+            <tr id="ev-4008"><td><b>4008</b></td><td>Battery reserve shorter than the shutdown<br><span class="pill warn">warning</span></td><td>The worst-case shutdown takes longer than the runtime the trigger leaves. Raise the runtime threshold or shorten the timeouts.</td></tr>
+            <tr id="ev-4009"><td><b>4009</b></td><td>Dry-run is on<br><span class="pill warn">warning</span></td><td>The targets are ready, but dry-run is still on: the engine only logs what it would do. Switch it off once tested.</td></tr>
+          </tbody>
+        </table>
+        <h3>The appliance</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Event</th><th>Meaning and what to do</th></tr></thead>
+          <tbody>
+            <tr id="ev-5001"><td><b>5001</b></td><td>Configuration saved<br><span class="pill ">info</span></td><td>The configuration was saved from the web interface.</td></tr>
+            <tr id="ev-5002"><td><b>5002</b></td><td>Configuration exported<br><span class="pill ">info</span></td><td>A backup including the secrets was downloaded. Keep it safe.</td></tr>
+            <tr id="ev-5003"><td><b>5003</b></td><td>Configuration imported<br><span class="pill warn">warning</span></td><td>The settings were replaced from a backup file.</td></tr>
+            <tr id="ev-5004"><td><b>5004</b></td><td>System settings not applied<br><span class="pill warn">warning</span></td><td>The configuration was saved, but NTP or the time zone could not be handed to the privileged agent. Check the agent service.</td></tr>
+            <tr id="ev-5005"><td><b>5005</b></td><td>State reset<br><span class="pill ">info</span></td><td>Every latch and the alarm were reset by hand.</td></tr>
+            <tr id="ev-5006"><td><b>5006</b></td><td>Event log cleared<br><span class="pill ">info</span></td><td>The event log was cleared.</td></tr>
+            <tr id="ev-5007"><td><b>5007</b></td><td>History cleared<br><span class="pill ">info</span></td><td>The history was cleared.</td></tr>
+            <tr id="ev-5010"><td><b>5010</b></td><td>Update uploaded<br><span class="pill warn">warning</span></td><td>An update package was uploaded and handed to the agent, which installs it and restarts the service.</td></tr>
+            <tr id="ev-5011"><td><b>5011</b></td><td>Update applied<br><span class="pill ">info</span></td><td>The agent installed the update.</td></tr>
+            <tr id="ev-5012"><td><b>5012</b></td><td>Update failed<br><span class="pill crit">critical</span></td><td>The agent could not install the update; the previous version keeps running. The detail names the cause.</td></tr>
+            <tr id="ev-5020"><td><b>5020</b></td><td>Webhook delivery failed<br><span class="pill warn">warning</span></td><td>A webhook could not be delivered (first failure of a series; later ones are not repeated). Check the URL and the receiver; the dashboard shows the last delivery.</td></tr>
+            <tr id="ev-5021"><td><b>5021</b></td><td>E-mail delivery failed<br><span class="pill warn">warning</span></td><td>A mail could not be delivered (first failure of a series). Mails are queued and sent in the background, never on the shutdown path; each is tried four times over about 12 minutes before it is dropped. Check server, port, encryption and login, and use “Send test mail”.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
       <section class="card" id="changelog">
-        <h2 class="sec"><span class="n">12</span> Changelog (highlights)</h2>
+        <h2 class="sec"><span class="n">13</span> Changelog (highlights)</h2>
         <p class="muted">Simplified, user-visible highlights. The full technical changelog
         lives in the <a href="https://github.com/ffind-dev/pve-ups/blob/main/CHANGELOG.md"
         target="_blank" rel="noopener">GitHub repository</a>.</p>
+
+        <div class="cl-ver">4.5.0 <span class="date">2026</span></div>
+        <ul>
+          <li><b>Site failover keeps the cluster quorate</b>: a partial outage is only allowed
+          while the nodes left running hold corosync quorum and the Ceph monitor majority;
+          otherwise the rest goes down prepared instead of being fenced. See
+          <a href="#cluster-sites-quorum">quorum</a>.</li>
+          <li><b>Simulate an outage</b> in a tab of its own and <b>replay a real one</b> from the
+          history — the same decision code as a real outage, step by step in the power-feed
+          diagram, with why each host goes down or stays up. See
+          <a href="#simulation">simulation</a> and <a href="#history-replay">replay</a>.</li>
+          <li><b>Fixed event codes</b> on every event and notification, each explained in the
+          new <a href="#events">event reference</a> and filterable in the event log.</li>
+          <li><b>E-mail notifications</b> that never cost battery time
+          (<a href="#email">e-mail</a>); times in the appliance's time zone as
+          2026-12-04 08:29:13; the NUT input voltage on the dashboard and in the history.</li>
+        </ul>
 
         <div class="cl-ver">4.4.0 <span class="date">2026</span></div>
         <ul>

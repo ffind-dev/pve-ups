@@ -136,6 +136,10 @@
     thead th { color: var(--text-muted); font-weight: 600; font-size: 12px;
                border-bottom: 1px solid var(--border-strong); }
     tbody tr:last-child td { border-bottom: none; }
+    .evref td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .evref td:nth-child(2) { width: 32%; }
+    .evref .pill { margin-top: 4px; }
+    .evref tr:target td { background: var(--warn-soft); }
 
     .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px;
             border-radius: var(--r-pill); font-size: 12px; font-weight: 650;
@@ -167,7 +171,7 @@
   <header class="topbar">
     <span class="brand">
       <svg class="mark icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 8.5 8 11 4.6-2.5 8-6 8-11V5l-8-3z"/></svg>
-      PVE-UPS <span class="sub">Benutzerhandbuch · v4.4.0</span>
+      PVE-UPS <span class="sub">Benutzerhandbuch · v4.5.0</span>
     </span>
     <span class="spacer"></span>
     <a class="btn" href="https://github.com/ffind-dev/pve-ups" target="_blank"
@@ -196,6 +200,7 @@
         <li><a href="#monitoring">Monitoring / REST</a></li>
         <li><a href="#updates">Updates &amp; Betrieb</a></li>
         <li><a href="#faq">Fehlerbehebung</a></li>
+        <li><a href="#events">Ereignisreferenz</a></li>
         <li><a href="#changelog">Änderungsverlauf</a></li>
       </ol>
     </nav>
@@ -1115,9 +1120,11 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
         <h4 id="cluster-sites-prereq">Bevor Sie es einschalten</h4>
         <ul>
           <li><b>Eine Quorum-Stimme an einem dritten Standort</b>: ein QDevice oder ein
-          Witness-Knoten, und mit Ceph ein Tiebreaker-Monitor (Stretch Mode). Ohne sie verliert
-          der verbleibende Raum das Quorum, HA fenct seine Knoten und Ceph stoppt jeden IO —
-          das kann PVE-UPS nicht ausgleichen.</li>
+          Witness-Knoten, und mit Ceph ein Tiebreaker-Monitor (Stretch Mode). Ohne sie würde
+          der verbleibende Raum das Quorum verlieren — HA würde seine Knoten fencen, Ceph jeden
+          IO stoppen —, deshalb lässt PVE-UPS ihn nie allein weiterlaufen: Jeder Ausfall wird
+          dann zum vollständigen, vorbereiteten Shutdown (siehe
+          <a href="#cluster-sites-quorum">unten</a>).</li>
           <li><b>PVE-UPS läuft außerhalb des Clusters</b>, an diesem dritten Standort — etwa
           das <a href="#docker">Docker-Image</a> auf dem QDevice-Host. Im Cluster würde es mit
           seinem Raum ausfallen. Die Einstellungen erzwingen das.</li>
@@ -1135,7 +1142,8 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
         <h4 id="cluster-sites-when">Was wann passiert</h4>
         <p>Ein Raum gilt als <i>vollständig</i>, wenn jeder seiner Knoten online ist und jede
         USV, die ihn versorgt, am Netz ist. Das wird geprüft, wenn eine USV auslöst — live,
-        nicht aus dem Gedächtnis.</p>
+        nicht aus dem Gedächtnis. Ein vollständiger Raum allein genügt aber nicht: Die Knoten,
+        die weiterlaufen, müssen dem Cluster auch das Quorum erhalten.</p>
         <table>
           <thead><tr><th>Situation</th><th>Ergebnis</th></tr></thead>
           <tbody>
@@ -1144,18 +1152,50 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
             <tr><td>Raum A fällt aus, ein Knoten von Raum B ist in Wartung</td>
                 <td><b>Gesamt</b>: Raum B allein ist unvollständig</td></tr>
             <tr><td>Beide Räume fallen gleichzeitig aus</td>
-                <td><b>Gesamt</b>: Raum B ist auf Batterie, kein Ziel für einen Umzug</td></tr>
+                <td><b>Gesamt</b>: Raum B ist im Akkubetrieb, kein Ziel für einen Umzug</td></tr>
             <tr><td>Raum A fällt aus, Raum B später</td>
                 <td>Erst <b>Teilausfall</b>, dann <b>Gesamt</b> für Raum B</td></tr>
             <tr><td>Raum A fällt aus, die USV von Raum B ist nicht erreichbar</td>
                 <td><b>Gesamt</b>: unbekannt ist nicht „am Netz"</td></tr>
             <tr><td>Raum A ist zurück (nach dem Wieder-scharf-Schalten), dann fällt Raum B aus</td>
                 <td><b>Teilausfall</b>, in die andere Richtung</td></tr>
+            <tr><td>Raum A fällt aus, Raum B ist vollständig, hat allein aber kein Quorum (kein
+                QDevice, oder die meisten Ceph-Monitore stehen in Raum A)</td>
+                <td><b>Gesamt</b>: HA würde den Rest per Fencing neu starten</td></tr>
           </tbody>
         </table>
+
+        <h4 id="cluster-sites-quorum">Quorum der weiterlaufenden Knoten</h4>
+        <p>Bevor ein Teilausfall erlaubt wird, zählt PVE-UPS, was oben bliebe: jeder Knoten des
+        Clusters, der online ist und nicht heruntergefahren wird — Knoten ohne Standort oder
+        ohne Host-Karte hier eingeschlossen, die Räume, die im selben Ausfall schon früher
+        ausgefallen sind, ausgeschlossen. Zwei Mehrheiten müssen halten:</p>
+        <ul>
+          <li><b>Corosync</b>: mehr als die Hälfte aller Stimmen. Die Stimmen je Knoten stammen
+          aus der Cluster-Konfiguration (<code>quorum_votes</code>); ein <b>verbundenes</b>
+          QDevice zählt eine dazu. Ein eingerichtetes QDevice zählt trotzdem zu den Stimmen, die
+          Corosync erwartet — eine bei gerader Knotenzahl, eine weniger als Knoten bei
+          ungerader —, ein QDevice ohne qnetd macht die Mehrheit also schwerer, nie leichter.</li>
+          <li><b>Ceph</b>: mehr als die Hälfte der Monitore. Ein Monitor, der kein Knoten des
+          Clusters ist (Stretch-Tiebreaker), zählt als aktiv.</li>
+        </ul>
+        <p>Ginge eine davon verloren, wird der Rest des Clusters vorbereitet und als Ganzes
+        heruntergefahren — das Ereignis lautet <i>„the rest would lose quorum - full
+        shutdown"</i>. Beispiel: drei Knoten, jeder in einem eigenen Raum. Der erste Raum, der
+        ausfällt, geht allein (zwei von drei Stimmen bleiben); fällt der zweite aus, stünde der
+        letzte Knoten allein da und wird deshalb mit voller Vorbereitung heruntergefahren, statt
+        per HA-Fencing neu gestartet zu werden. Lassen sich die Stimmen je Knoten nicht lesen,
+        zählt jeder Knoten eine Stimme; ein QDevice, dessen Zustand sich nicht lesen lässt, zählt
+        als keine Stimme — im Zweifel endet es also im vollständigen Shutdown. Stimmen und
+        QDevice-Zustand stammen aus der letzten Cluster-Prüfung (Selbsttest); welche Knoten
+        online sind, wird dagegen beim Ausfall live gelesen. Der qnetd des QDevice muss am
+        dritten Standort laufen und unabhängig von den Standort-USVs versorgt sein. Gelesen
+        werden Stimmen und QDevice-Zustand nur bei Clustern
+        mit Standorten, mit eigenem Zeitbudget, und brauchen <code>Sys.Audit</code>
+        auf <code>/</code>, das ein Cluster-Token ohnehin hat.</p>
         <p>Im Zweifel ist die Antwort immer der vollständige, vorbereitete Shutdown: Der
         ausfallende Raum geht ohnehin herunter, und den Rest vorzubereiten ist die Wahl, die
-        keinen Raum unvorbereitet sterben lässt. Ein Raum, der nur auf Batterie geht, ohne
+        keinen Raum unvorbereitet sterben lässt. Ein Raum, der nur in den Akkubetrieb geht, ohne
         schon auszulösen, ändert nichts — dafür gibt es die eingestellte Verzögerung bei kurzen
         Netzwischern.</p>
 
@@ -1168,13 +1208,60 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
           Standorten von selbst auf „kein Gast dieses Clusters", und „Dieser Host" ist auf
           Knoten mit Standort nicht wählbar.</li>
           <li>Selbsttest ausführen. Er prüft die Shutdown-Policy, den HA-Disarm, zwei Räume an
-          derselben USV, die Ceph-Monitor-Mehrheit ohne jeden Raum, das Wieder-scharf-Schalten
+          derselben USV, das Corosync-Quorum und die Ceph-Monitor-Mehrheit ohne jeden Raum, das
+          Wieder-scharf-Schalten
           und ob die Appliance nicht doch im Cluster läuft.</li>
           <li><b>„Test-Shutdown"</b> drücken: Er beschreibt je Raum, was passieren würde.</li>
         </ol>
         <p class="muted">„Gesamten Cluster als Einheit herunterfahren" ist gesperrt, solange
         Standorte gesetzt sind — das entscheiden jetzt die Räume. Mit weniger als zwei
         Standorten ändert sich nichts.</p>
+
+        <h3 id="simulation">Stromausfall simulieren</h3>
+        <p>Der Reiter <b>„Simulation“</b> (zwischen Verlauf und Einstellungen) beantwortet „was
+        passiert, wenn …?“, bevor es passiert — <b>mit der echten Shutdown-Logik</b>. Er ist
+        kein Modell der Engine, sondern eine zweite Kopie der Engine selbst, aus Ihrer
+        Konfiguration gebaut und in einer Sandbox Abfrage für Abfrage durchlaufen. Jeder
+        Auslöser, jede Stufe, jede Cluster-Vorbereitung und jede Standort-Failover-Entscheidung
+        trifft genau der Code, den ein echter Ausfall durchläuft.</p>
+        <ol>
+          <li>Jede USV auf <i>Netz</i>, <i>Akkubetrieb</i>, <i>Akku schwach</i> oder
+          <i>Nicht erreichbar</i> stellen oder eine Vorlage wählen (alles, ein Standort allein,
+          erste USV nicht erreichbar) und <b>„Simulation starten“</b> drücken.</li>
+          <li>Die Uhr läuft mit 10×, 60× oder 300×; <b>„Nächstes Ereignis“</b> springt zum
+          nächsten Schritt der Appliance (höchstens 30 simulierte Minuten), <b>„+1 min“</b> und
+          <b>„+5 min“</b> gehen weiter.</li>
+          <li>Jede USV lässt sich jederzeit umschalten — etwa erst in den Akkubetrieb und zwei
+          Minuten später nicht erreichbar, oder vor dem Auslöser zurück ans Netz. Die Engine
+          reagiert wie im Ernstfall.</li>
+          <li><b>„Von vorn“</b> beginnt sofort von vorn, mit den eingestellten
+          USV-Zuständen; <b>„Simulation beenden“</b> kehrt zum Anfang zurück, bereit für ein
+          neues Szenario.</li>
+        </ol>
+        <p>Das Versorgungsdiagramm zeigt den Zustand zu jedem Zeitpunkt: Leitungen auf
+        Akku und ausgelöst, der vorbereitete Cluster, jede Stufe mit ihrer Nummer,
+        ausgeschaltete Hosts ausgegraut. Darunter listet <b>„Was die Appliance schreiben
+        würde“</b> die Ereignisse des Laufs — mit denselben Betreffzeilen und
+        <a href="#events">Codes</a> wie im Ereignisprotokoll. Ein Klick zeigt diesen Moment,
+        „Zurück zu jetzt“ kehrt zurück. <b>„Begründung je Host“</b> nennt für jeden Host, ob er
+        heruntergefahren wurde, in welcher Stufe und warum — oder auf welche Versorgung er noch
+        wartet. Warnungen weisen auf einen Lauf hin, in dem die Appliance ihren eigenen Knoten
+        herunterfährt, während andere weiterlaufen, oder den weiterlaufenden Knoten das Quorum
+        fehlt.</p>
+        <p><b>Was simuliert wird und was nicht:</b> Die Sandbox läuft <b>scharf</b>, wie ein
+        echter Ausfall, unabhängig vom Dry-Run-Schalter. Shutdown-Befehle gelten als
+        angenommen, die Cluster-Vorbereitung als erfolgreich; der Cluster selbst (Knoten,
+        Stimmen, Monitore, Gäste) ist der aus dem letzten Selbsttest — vorher also den
+        Selbsttest ausführen. Eine USV im Akkubetrieb entlädt sich linear ab der Restlaufzeit und
+        Ladung, die sie jetzt meldet, meldet bei zwei Minuten Rest „Akku schwach“ und erholt
+        sich am Netz langsam. Fehlschlagende Shutdown-Befehle und eine fehlschlagende
+        Vorbereitung werden nicht simuliert.</p>
+        <p class="muted">An keinen Host wird etwas gesendet, nichts wird ins
+        Ereignisprotokoll geschrieben; eine Simulation wird nach 30 Minuten ohne Nutzung
+        verworfen. Solange ein echter Stromausfall behandelt wird, gibt es keine Simulation:
+        Eine laufende wird beendet und eine neue abgelehnt, bis der Strom zurück ist — die
+        Appliance tut dann nichts anderes als den Ausfall. „Test-Shutdown (Dry-Run)“ unter Aktionen schreibt weiterhin seine
+        einzeilige Zusammenfassung in Ereignisprotokoll und Webhooks.</p>
       </section>
 
       <section class="card" id="failsafe">
@@ -1355,7 +1442,12 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
           verwendet; so ist zu sehen, wie knapp ein Ausfall daran vorbeiging. Hat die USV
           einen Leistungswert (siehe <a href="#snmp">Abschnitt 5</a>), zeigt ihn ein drittes
           Feld in Watt, und die Ausfall-Tabelle ergänzt die höchste Last um die
-          Spitzenleistung.</li>
+          Spitzenleistung. Meldet ein <b>NUT</b>-Gerät die <b>Eingangsspannung</b>, zeigt sie
+          ein weiteres Feld — den niedrigsten Wert je Punkt, damit ein Spannungseinbruch vor
+          dem Umschalten auf Akku sichtbar bleibt. Die Dashboard-Karte zeigt sie neben
+          ihrem Nennwert, zusammen mit dem Ergebnis des USV-eigenen Batterietests. SNMP-Karten
+          liefern sie noch nicht: Ein weiteres Objekt in der Standardabfrage könnte einen
+          v1- oder nicht konformen Agenten die ganze Abfrage ablehnen lassen.</li>
           <li><b>Alle</b> (bei mehr als einer USV): eine Messgröße für jede USV in einem
           Diagramm, darunter je USV ein Statusstreifen.</li>
           <li>Die <b>Ausfall-Tabelle</b> listet jeden Abschnitt im Akkubetrieb im Zeitraum —
@@ -1376,6 +1468,24 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         abläuft. <b>Eine Neuinstallation zeichnet von Anfang an auf; nach einem Update von
         einer früheren Version bleibt es aus</b>, bis Sie es einschalten — ein Update
         schreibt also nie ungefragt auf eine Platte, die niemand dafür bemessen hat.</p>
+
+        <h4 id="history-replay">Einen Ausfall abspielen</h4>
+        <p>Jeder Ausfall ab 4.5.0 wird so aufgezeichnet, dass er sich nachzeichnen lässt: die
+        Topologie zu Beginn des Ausfalls (USVs, Hosts, Versorgung, Reihenfolge, Standorte —
+        IDs und Namen, keine URLs oder Secrets) und jedes Ereignis mit seinem
+        <a href="#events">Code</a>, dazu USV-, Host- und Cluster-Zustände bei jeder Änderung.
+        <b>„▶ Abspielen“</b> in der Ausfall-Tabelle spielt ihn im Player der
+        <a href="#simulation">Simulation</a> ab: das Versorgungsdiagramm zu jedem Zeitpunkt,
+        die echte Uhrzeit, daneben das Ereignisprotokoll mit echten Zeiten („shutdown sent …
+        · 0,3 s“) und am Ende „Begründung je Host“. <b>„Aufzeichnung exportieren (JSON)“</b> lädt die
+        Aufzeichnung herunter, für eine Support-Frage oder einen Fehlerbericht.</p>
+        <p class="muted">Gespeichert in <code>trace.db</code> neben dem Verlauf, wie dieser im
+        Hintergrund geschrieben, ebenso lange aufbewahrt und mit ihm gelöscht — und nur,
+        solange der Verlauf eingeschaltet ist. Unmittelbar
+        bevor die Appliance ihren eigenen Host herunterfährt, wird geschrieben, was noch
+        ansteht — höchstens eine Sekunde lang. Nach dem Neustart vermerkt die Aufzeichnung
+        das und schließt den Ausfall, sobald der Strom zurück ist. Ausfälle vor 4.5.0 haben
+        keine Aufzeichnung.</p>
 
         <h3 id="webhook">Webhook-Benachrichtigungen</h3>
         <p>Optional wird jedes wichtige Ereignis per HTTP-POST an eine URL Ihrer Wahl
@@ -1439,8 +1549,12 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
             USV-/Host-Zusammenfassung, als Textzeilen oder als JSON-Objekt</td></tr>
             <tr><td><code>{{status_json}}</code></td><td>der komplette
             <code>/api/status</code>-Schnappschuss als JSON</td></tr>
-            <tr><td><code>{{timestamp}}</code> / <code>{{version}}</code></td><td>Zeitpunkt
-            des Ereignisses (UTC) und Version der Appliance</td></tr>
+            <tr><td><code>{{timestamp}}</code> / <code>{{timestamp_utc}}</code></td><td>Zeitpunkt
+            des Ereignisses, ISO 8601 — in der Zeitzone der Appliance mit Offset, bzw. in
+            UTC</td></tr>
+            <tr><td><code>{{version}}</code></td><td>Version der Appliance</td></tr>
+            <tr><td><code>{{event_code}}</code></td><td>der feste Ereigniscode, siehe
+            <a href="#events">Ereignisreferenz</a> (leer bei der Testbenachrichtigung)</td></tr>
           </tbody>
         </table>
         <p>Es handelt sich um reine Ersetzung, nicht um eine Ausdruckssprache: keine
@@ -1499,6 +1613,26 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         sofort auf.</p>
         <p class="muted">Benachrichtigungen sind „best effort": ein nicht erreichbares Ziel
         wird protokolliert und beeinflusst die Shutdown-Logik nie.</p>
+
+        <h3 id="email">E-Mail-Benachrichtigungen</h3>
+        <p>Unter <i>Einstellungen → Benachrichtigungen → E-Mail</i> lassen sich neben den
+        Webhooks beliebig viele Mail-Ziele anlegen: SMTP-Server und Port, Verschlüsselung
+        (<b>STARTTLS</b>, meist 587; <b>TLS</b> von Anfang an, meist 465; <b>keine</b> nur für
+        ein Relay im lokalen Netz), Zertifikatsprüfung (standardmäßig an), ein optionaler
+        Login, Absender und ein oder mehrere Empfänger. Es gelten derselbe
+        <b>Stufenfilter</b> und derselbe Schalter für <b>Konfigurationshinweise</b> wie bei
+        den Webhooks. Die Mail ist Klartext: Schwere und Betreff, Details und dieselben
+        Angaben wie bei den Webhooks, angeführt vom <a href="#events">Ereigniscode</a> (auch
+        im Header <code>X-PVE-UPS-Event</code>). Das Passwort wird wie jedes andere Secret
+        maskiert und beim unveränderten Speichern beibehalten.</p>
+        <p><b>Nie auf dem Shutdown-Pfad:</b> Eine Mail wird nur in eine Warteschlange gestellt,
+        ein Hintergrund-Worker versendet sie. Ein Mailserver, der während eines Ausfalls nicht
+        erreichbar ist — das Netz hängt womöglich selbst am Akku —, kostet diese Mail,
+        keine Akkuzeit. Eine Mail wird über etwa 12 Minuten viermal versucht und dann
+        verworfen; der erste Fehler einer Serie landet im Ereignisprotokoll
+        (<a href="#ev-5021">5021</a>) und wird auf der Karte markiert. Was beim Herunterfahren
+        des eigenen Hosts noch wartet, geht verloren. <b>„Testmail senden“</b> verschickt
+        direkt eine Mail mit den eingetragenen Werten und meldet die Antwort des Servers.</p>
       </section>
 
       <section class="card" id="updates">
@@ -1517,7 +1651,9 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         <p class="muted">Hinweis: Die Zeitzone (Abschnitt System, z.B. <code>Europe/Berlin</code>)
         sollte gesetzt werden, da der Container sonst in UTC läuft. Die
         <b>Selbsttest-Startzeit</b> gilt in dieser lokalen Zeit; nach dem Setzen der
-        Zeitzone startet der Dienst kurz neu.</p>
+        Zeitzone startet der Dienst kurz neu. Alle Zeiten der Oberfläche — Ereignisprotokoll,
+        Verlauf, letzte Abfrage — und der Benachrichtigungen erscheinen in dieser Zone als
+        <code>2026-12-04 08:29:13</code>, unabhängig von Sprache oder Region des Browsers.</p>
         <h3>Selbsttest der Ziel-Verbindungen</h3>
         <p>Die Appliance prüft selbstständig je Host, ob API-Token und das jeweilige
         Power-Management-Recht noch funktionieren — <code>Sys.PowerMgmt</code> bei Proxmox
@@ -1711,11 +1847,170 @@ systemctl start pve-usv-agent.service</code></pre>
         beabsichtigt und hält Updates bestehender Installationen kompatibel.</p>
       </section>
 
+      <section class="card" id="events">
+        <h2 class="sec"><span class="n">12</span> Ereignisreferenz</h2>
+        <p>Jeder Eintrag im Ereignisprotokoll und jede Benachrichtigung trägt einen festen
+        <b>Ereigniscode</b>. Die Betreffzeile nennt USV, Host oder Cluster und kann in einer
+        späteren Version anders formuliert sein; der Code bleibt gleich und wird nie neu
+        vergeben. Ein Webhook-Empfänger kann darauf filtern (<code>event_code</code> im
+        JSON-Format, <code>{{event_code}}</code> in einer eigenen Vorlage, eine Zeile
+        <i>Event</i> in allen anderen Formaten), und der Code im Ereignisprotokoll verlinkt
+        direkt auf seinen Eintrag hier. Betreff und Detail bleiben englisch.</p>
+        <p class="muted">Bereiche: 1xxx USV und Strom · 2xxx Hosts und Shutdown · 30xx
+        Cluster-Vorbereitung · 31xx Cluster-Prüfungen · 32xx Standort-Failover · 4xxx
+        Selbsttest und Konfiguration · 5xxx die Appliance. Angegeben ist die übliche Schwere;
+        hängt sie von der Lage ab, sind beide genannt.</p>
+        <h3>USV und Strom</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Ereignis</th><th>Bedeutung und was zu tun ist</th></tr></thead>
+          <tbody>
+            <tr id="ev-1001"><td><b>1001</b></td><td>Stromausfall — USV im Akkubetrieb<br><span class="pill warn">Warnung</span></td><td>Eine USV meldet Akkubetrieb. Noch wird nichts heruntergefahren — das entscheiden die Auslöser. Keine Aktion nötig; Dashboard beobachten.</td></tr>
+            <tr id="ev-1002"><td><b>1002</b></td><td>Netzstrom zurück<br><span class="pill ">Info</span></td><td>Die USV ist wieder am Netz. Nicht heruntergefahrene Hosts bleiben an; die Appliance wird nach der eingestellten Zeit am Netz wieder scharf.</td></tr>
+            <tr id="ev-1003"><td><b>1003</b></td><td>USV hat den Shutdown-Auslöser gesetzt<br><span class="pill warn">Warnung</span></td><td>Ein Auslöser dieser USV hat angesprochen (Restlaufzeit, Ladung, Zeit im Akkubetrieb, Akku schwach oder Kommunikationsverlust). Das Detail nennt die Messwerte, die ihn gesetzt haben — für die Nachbetrachtung. Jeder Host an dieser USV ist jetzt fällig, je nach UND/ODER-Logik.</td></tr>
+            <tr id="ev-1004"><td><b>1004</b></td><td>Akku-Timer nach Neustart wiederhergestellt<br><span class="pill warn">Warnung</span></td><td>Nach einem Neustart fand die Appliance einen Akku-Timer von vorher. Er läuft erst weiter, wenn diese USV wieder auf eine Abfrage antwortet; aus der Statusdatei allein wird nichts heruntergefahren.</td></tr>
+            <tr id="ev-1010"><td><b>1010</b></td><td>Netzwerkverbindung zur USV verloren<br><span class="pill warn">Warnung</span></td><td>Eine Abfrage der USV blieb unbeantwortet. Nur protokolliert: Ein einzelnes verlorenes Paket ist kein Ausfall. Wiederholte Verluste lösen 1012 aus.</td></tr>
+            <tr id="ev-1011"><td><b>1011</b></td><td>Netzwerkverbindung zur USV wieder da<br><span class="pill ">Info</span></td><td>Die USV antwortet nach einem Verbindungsverlust wieder. Benachrichtigt wird nur, wenn der Verlust gemeldet worden war.</td></tr>
+            <tr id="ev-1012"><td><b>1012</b></td><td>USV nicht erreichbar<br><span class="pill warn">Warnung</span></td><td>Die USV antwortet seit der eingestellten Zahl an Abfragen nicht. Fail-safe: ein Alarm, kein Shutdown. Netzwerkweg, Adresse und SNMP-Community bzw. NUT-Login prüfen (Test-Knopf der USV).</td></tr>
+            <tr id="ev-1013"><td><b>1013</b></td><td>USV antwortet, ist aber nicht lesbar<br><span class="pill warn">Warnung</span></td><td>Die USV antwortet, aber ohne verwertbare Werte — etwa fehlende OIDs oder ein NUT-Treiber ohne Daten. Gilt als nicht erreichbar und nie als Grund zum Herunterfahren. Mit dem Test-Knopf der USV prüfen, was sie liefert; ein anderes MIB-Profil versuchen.</td></tr>
+            <tr id="ev-1014"><td><b>1014</b></td><td>USV nicht erreichbar — Auslöser bleibt gesetzt<br><span class="pill warn">Warnung</span></td><td>Die USV wurde unerreichbar, nachdem ihr Auslöser schon angesprochen hatte. Der Auslöser bleibt gesetzt; der Shutdown läuft weiter.</td></tr>
+            <tr id="ev-1015"><td><b>1015</b></td><td>USV nicht erreichbar — wiederhergestellter Countdown pausiert<br><span class="pill warn">Warnung</span></td><td>Die USV ist direkt nach einem Neustart nicht erreichbar, der einen Akku-Timer wiederhergestellt hat. Aufgrund des alten Timers wird nichts heruntergefahren, bis eine Abfrage den Ausfall bestätigt.</td></tr>
+            <tr id="ev-1016"><td><b>1016</b></td><td>USV nicht erreichbar — Countdown läuft weiter<br><span class="pill warn">Warnung</span></td><td>Die USV wurde während eines bestätigten Ausfalls unerreichbar. Mit „Shutdown bei Verlust fortsetzen“ läuft der Akku-Countdown auf der lokalen Uhr weiter und löst bei Ablauf aus.</td></tr>
+            <tr id="ev-1017"><td><b>1017</b></td><td>USV nicht erreichbar — Shutdown bei andauerndem Verlust<br><span class="pill warn">Warnung</span></td><td>Die USV ist ohne bestätigten Ausfall nicht erreichbar, und „Shutdown bei andauerndem Kommunikationsverlust“ ist gesetzt: Bleibt sie so lange stumm, folgt ein Shutdown. Verbindung reparieren oder die Einstellung leeren, falls nicht gewollt.</td></tr>
+          </tbody>
+        </table>
+        <h3>Hosts und Shutdown</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Ereignis</th><th>Bedeutung und was zu tun ist</th></tr></thead>
+          <tbody>
+            <tr id="ev-2001"><td><b>2001</b></td><td>Shutdown an Host gesendet<br><span class="pill warn">Warnung</span></td><td>Der Host hat den Shutdown-Befehl angenommen. Das Detail nennt den Auslöser, der ihn fällig gemacht hat.</td></tr>
+            <tr id="ev-2002"><td><b>2002</b></td><td>Host-Shutdown fehlgeschlagen — neuer Versuch<br><span class="pill warn">Warnung</span></td><td>Der Shutdown-Befehl schlug fehl (nicht erreichbar, Token abgelehnt, Timeout). Die nächste Abfrage versucht es erneut, bis zur Höchstzahl an Versuchen.</td></tr>
+            <tr id="ev-2003"><td><b>2003</b></td><td>Host-Shutdown fehlgeschlagen<br><span class="pill crit">kritisch</span></td><td>Alle Versuche schlugen fehl — diese Maschine läuft noch. Wenn der Akku es erlaubt, von Hand herunterfahren; danach Token (Selbsttest) und API-URL prüfen.</td></tr>
+            <tr id="ev-2004"><td><b>2004</b></td><td>Dry-Run: Shutdown würde ausgelöst<br><span class="pill crit">kritisch</span></td><td>Dry-Run ist an: Dieser Host wäre jetzt heruntergefahren worden, gesendet wurde nichts. Beim Testen erwartet; Dry-Run unter Einstellungen ausschalten, sobald alles passt.</td></tr>
+            <tr id="ev-2005"><td><b>2005</b></td><td>Host-Shutdown abgebrochen<br><span class="pill warn">Warnung / kritisch</span></td><td>Ein Host war fällig, aber seine USVs erholten sich, bevor der Befehl hinausging (Warnung), oder der Shutdown wurde aufgegeben (kritisch). Das Detail sagt, welches.</td></tr>
+            <tr id="ev-2010"><td><b>2010</b></td><td>Test-Shutdown ausgeführt<br><span class="pill warn">Warnung</span></td><td>„Test-Shutdown“ wurde gedrückt: Das Ereignis nennt die Reihenfolge, die Cluster-Schritte und je Standort das Ergebnis. Heruntergefahren wird nichts.</td></tr>
+            <tr id="ev-2011"><td><b>2011</b></td><td>Appliance wieder scharf<br><span class="pill ">Info</span></td><td>Der Strom ist lange genug zurück (oder der Zustand wurde zurückgesetzt): Alle Sperren des letzten Ausfalls sind gelöst, die Appliance wacht über den nächsten.</td></tr>
+          </tbody>
+        </table>
+        <h3>Cluster-Vorbereitung</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Ereignis</th><th>Bedeutung und was zu tun ist</th></tr></thead>
+          <tbody>
+            <tr id="ev-3001"><td><b>3001</b></td><td>Cluster: Vorbereitung auf den Shutdown<br><span class="pill warn">Warnung</span></td><td>Der erste Knoten des Clusters ist fällig: HA wird deaktiviert, Gäste gestoppt und Ceph-Flags gesetzt wie eingestellt, bevor ein Knoten den Ausschaltbefehl bekommt.</td></tr>
+            <tr id="ev-3002"><td><b>3002</b></td><td>Cluster: Vorbereitung abgeschlossen<br><span class="pill warn">Warnung</span></td><td>Jeder Vorbereitungsschritt wurde verifiziert. Als Nächstes werden die Knoten heruntergefahren.</td></tr>
+            <tr id="ev-3003"><td><b>3003</b></td><td>Cluster: Vorbereitung fehlgeschlagen<br><span class="pill crit">kritisch</span></td><td>Ein Vorbereitungsschritt gelang nicht oder ließ sich nicht verifizieren; das Detail nennt ihn. Ohne „Abbruch bei Fehler“ werden die Knoten trotzdem heruntergefahren. Nach dem Ausfall Token-Rechte prüfen und „Cluster wiederherstellen“ nutzen.</td></tr>
+            <tr id="ev-3004"><td><b>3004</b></td><td>Dry-Run: Cluster würde vorbereitet<br><span class="pill warn">Warnung</span></td><td>Dry-Run ist an: So hätte die Vorbereitung ausgesehen. Geändert wurde nichts.</td></tr>
+            <tr id="ev-3005"><td><b>3005</b></td><td>Cluster: nichts vorzubereiten<br><span class="pill ">Info</span></td><td>Der Cluster ist fällig, aber keiner der Vorbereitungsschalter greift (kein Ceph, kein HA-Disarm, kein Gäste-Stopp).</td></tr>
+            <tr id="ev-3006"><td><b>3006</b></td><td>Cluster: Shutdown abgebrochen<br><span class="pill crit">kritisch</span></td><td>Die Vorbereitung schlug fehl und „Abbruch bei Fehler“ ist an, daher wird kein Knoten dieses Clusters heruntergefahren. Von Hand entscheiden — der Akku läuft weiter leer.</td></tr>
+            <tr id="ev-3007"><td><b>3007</b></td><td>Cluster: nur ein Teil wird heruntergefahren<br><span class="pill crit">kritisch</span></td><td>Nur einige Knoten sind fällig und „Cluster als Einheit herunterfahren“ ist aus, daher laufen die anderen mit deaktiviertem HA oder gesetzten Ceph-Flags weiter. Gewollt ist meist der Einheit-Schalter oder der Standort-Failover.</td></tr>
+            <tr id="ev-3008"><td><b>3008</b></td><td>Cluster für die Vorbereitung nicht erreichbar<br><span class="pill crit">kritisch</span></td><td>Der Cluster ließ sich nicht prüfen, als sein erster Knoten fällig wurde, daher wurde nichts vorbereitet. Mit „Abbruch bei Fehler“ wird der Knoten zurückgehalten, sonst geht er unvorbereitet herunter.</td></tr>
+            <tr id="ev-3009"><td><b>3009</b></td><td>Cluster-Vorbereitung trifft nicht zu<br><span class="pill ">Info</span></td><td>Der Host ist als Cluster-Mitglied markiert, seine API meldet aber einen Einzelknoten. Er wird normal heruntergefahren. „Host gehört zu einem Cluster“ abwählen.</td></tr>
+            <tr id="ev-3010"><td><b>3010</b></td><td>Cluster: Gäste-Stopp übersprungen<br><span class="pill warn">Warnung / kritisch</span></td><td>Der clusterweite Gäste-Stopp lief nicht — Gästeliste unlesbar, eigener Gast unbekannt oder HA nicht deaktiviert. Kritisch mit Ceph (Gäste schreiben weiter, während der Speicher wegfällt), sonst eine Warnung.</td></tr>
+            <tr id="ev-3011"><td><b>3011</b></td><td>Cluster noch für Shutdown vorbereitet<br><span class="pill warn">Warnung</span></td><td>Beim Start trägt der Cluster noch Ceph-Wartungsflags oder ein deaktiviertes HA aus einem früheren Ausfall. „Cluster wiederherstellen“ nutzen, sobald alle Knoten zurück sind.</td></tr>
+            <tr id="ev-3012"><td><b>3012</b></td><td>Cluster wiederhergestellt<br><span class="pill warn">Warnung</span></td><td>„Cluster wiederherstellen“ hat die Ceph-Flags gelöscht und HA wieder aktiviert.</td></tr>
+            <tr id="ev-3013"><td><b>3013</b></td><td>Cluster-Wiederherstellung fehlgeschlagen<br><span class="pill crit">kritisch</span></td><td>„Cluster wiederherstellen“ konnte nicht jedes Flag löschen oder HA nicht aktivieren; das Detail nennt den Schritt. Token-Rechte prüfen oder von Hand abschließen (<code>ceph osd unset</code>, <code>ha-manager arm-ha</code>).</td></tr>
+          </tbody>
+        </table>
+        <h3>Cluster-Prüfungen (Selbsttest)</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Ereignis</th><th>Bedeutung und was zu tun ist</th></tr></thead>
+          <tbody>
+            <tr id="ev-3101"><td><b>3101</b></td><td>Cluster-Prüfung ok<br><span class="pill ">Info</span></td><td>Der Selbsttest hat den Cluster geprüft und nichts zu melden.</td></tr>
+            <tr id="ev-3102"><td><b>3102</b></td><td>Cluster: Token-Rechte unvollständig<br><span class="pill warn">Warnung</span></td><td>Dem Token fehlt ein Recht, das eine gewählte Cluster-Option braucht; das Detail nennt es. Wie in Abschnitt 4 beschrieben vergeben.</td></tr>
+            <tr id="ev-3103"><td><b>3103</b></td><td>Cluster: Ceph-Flags gewählt, aber kein Ceph<br><span class="pill warn">Warnung</span></td><td>„Ceph-Wartungsflags setzen“ ist gewählt, der Cluster hat aber kein Ceph. Abwählen.</td></tr>
+            <tr id="ev-3104"><td><b>3104</b></td><td>Cluster: kein Quorum<br><span class="pill warn">Warnung</span></td><td>Der Cluster hat gerade kein Quorum. Ein Shutdown ginge trotzdem hinaus, Vorbereitungsschritte können aber scheitern. Corosync prüfen.</td></tr>
+            <tr id="ev-3105"><td><b>3105</b></td><td>Cluster: nicht jeder Knoten ist ein Ziel<br><span class="pill warn">Warnung</span></td><td>Die API nennt Knoten, die kein Host-Eintrag hier herunterfährt. Ergänzen oder bewusst weiterlaufen lassen.</td></tr>
+            <tr id="ev-3106"><td><b>3106</b></td><td>Cluster: Ceph-Wartungsflags noch gesetzt<br><span class="pill warn">Warnung</span></td><td>Ceph-Wartungsflags sind von einer früheren Vorbereitung noch gesetzt. „Cluster wiederherstellen“ nutzen.</td></tr>
+            <tr id="ev-3107"><td><b>3107</b></td><td>Cluster: HA noch deaktiviert<br><span class="pill warn">Warnung</span></td><td>HA ist noch deaktiviert — clusterweit kein Fencing, kein Recovery. „Cluster wiederherstellen“ nutzen.</td></tr>
+            <tr id="ev-3108"><td><b>3108</b></td><td>Cluster: HA-Disarm nicht verfügbar<br><span class="pill warn">Warnung</span></td><td>„HA deaktivieren“ ist gewählt, dieses Proxmox VE hat aber kein disarm-ha (ab 9.2). Der Rest der Vorbereitung funktioniert.</td></tr>
+            <tr id="ev-3109"><td><b>3109</b></td><td>Cluster: HA-shutdown_policy<br><span class="pill warn">Warnung</span></td><td>Die HA-shutdown_policy des Datacenters bestimmt, was mit HA-Gästen passiert, wenn ein Knoten mit aktivem HA heruntergefahren wird; das Detail erklärt die aktuelle.</td></tr>
+            <tr id="ev-3110"><td><b>3110</b></td><td>Cluster: Knoten an verschiedenen USVs<br><span class="pill warn">Warnung</span></td><td>Die Knoten eines Clusters hängen an verschiedenen USVs und werden zu verschiedenen Zeiten fällig. Für zwei Räume gedacht (dann Standorte setzen); sonst die Zuordnung prüfen.</td></tr>
+            <tr id="ev-3111"><td><b>3111</b></td><td>Cluster: Schalter nicht überall gleich<br><span class="pill warn">Warnung</span></td><td>Ein Cluster-Schalter ist auf manchen Host-Karten gesetzt, auf anderen nicht. Er wirkt auf den ganzen Cluster und gilt, sobald ein Knoten ihn hat. Überall gleich setzen.</td></tr>
+            <tr id="ev-3112"><td><b>3112</b></td><td>Cluster: Knoten außerhalb der Cluster-Behandlung<br><span class="pill warn">Warnung</span></td><td>Hier konfigurierte Hosts gehören laut API zum Cluster, aber „Host gehört zu einem Cluster“ ist bei ihnen nicht gewählt, daher ignoriert die Vorbereitung sie.</td></tr>
+            <tr id="ev-3113"><td><b>3113</b></td><td>Cluster: Gästeliste nicht lesbar<br><span class="pill warn">Warnung</span></td><td>Die Gästeliste des Clusters ist nicht lesbar (VM.Audit fehlt), daher können die Gäste nicht vor den Knoten gestoppt werden.</td></tr>
+            <tr id="ev-3114"><td><b>3114</b></td><td>Cluster: eigener Gast unbekannt<br><span class="pill warn">Warnung</span></td><td>Die Appliance weiß nicht, in welchem Gast sie läuft, daher wird der clusterweite Gäste-Stopp zurückgehalten — er würde sie selbst stoppen. Unter Einstellungen → Appliance wählen oder „kein Gast dieses Clusters“.</td></tr>
+            <tr id="ev-3115"><td><b>3115</b></td><td>Cluster: Appliance liegt auf Ceph<br><span class="pill warn">Warnung</span></td><td>Die Festplatte der Appliance liegt auf Ceph. Sobald Flags gesetzt sind und Knoten gehen, kann sie einfrieren, bevor sie fertig ist. Auf lokalen Speicher verschieben.</td></tr>
+            <tr id="ev-3116"><td><b>3116</b></td><td>Cluster: Knoten der Appliance nicht als „dieser Host“ markiert<br><span class="pill warn">Warnung</span></td><td>Der Knoten, der die Appliance trägt, ist nicht als „dieser Host“ markiert und geht daher nicht zwingend zuletzt. Die Gast-Auswahl unter Einstellungen → Appliance setzt es.</td></tr>
+            <tr id="ev-3117"><td><b>3117</b></td><td>Cluster: Speicherprüfung nicht möglich<br><span class="pill ">Info</span></td><td>Ohne Datastore.Audit lässt sich nicht prüfen, ob die Appliance auf Ceph liegt. Alles andere funktioniert.</td></tr>
+            <tr id="ev-3118"><td><b>3118</b></td><td>Cluster: MON-Knoten nicht zuletzt<br><span class="pill warn">Warnung</span></td><td>Knoten mit Ceph-Monitor stehen in der Reihenfolge nicht am Ende. Ihr „order“ erhöhen.</td></tr>
+          </tbody>
+        </table>
+        <h3>Standort-Failover</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Ereignis</th><th>Bedeutung und was zu tun ist</th></tr></thead>
+          <tbody>
+            <tr id="ev-3201"><td><b>3201</b></td><td>Standort-Failover: Teilausfall<br><span class="pill warn">Warnung</span></td><td>Ein Standort ist ausgefallen, ein anderer bleibt vollständig und behält das Quorum: Nur die fälligen Knoten gehen, HA läuft weiter und verschiebt die Gäste. Vorbereitet wird nichts.</td></tr>
+            <tr id="ev-3202"><td><b>3202</b></td><td>Standort-Failover: kein vollständiger Standort mehr<br><span class="pill warn">Warnung</span></td><td>Kein Standort bliebe vollständig (alle im Akkubetrieb, ein Knoten offline, eine USV unbekannt): Der Cluster wird vorbereitet und als Ganzes heruntergefahren.</td></tr>
+            <tr id="ev-3203"><td><b>3203</b></td><td>Standort-Failover: Rest verlöre das Quorum<br><span class="pill warn">Warnung</span></td><td>Ein vollständiger Standort bliebe, aber die weiterlaufenden Knoten verlören Corosync-Quorum oder Ceph-Monitor-Mehrheit — HA würde sie fencen. Stattdessen wird der Cluster vorbereitet und als Ganzes heruntergefahren. Ebenso, wenn die Knotenliste des Clusters unbekannt ist und sich die Stimmen gar nicht zählen lassen.</td></tr>
+            <tr id="ev-3210"><td><b>3210</b></td><td>Standort-Failover ist aus<br><span class="pill crit">kritisch</span></td><td>Standorte sind gesetzt, die Appliance ist aber nicht als außerhalb des Clusters markiert (oder ein Knoten mit Standort trägt „dieser Host“). Der Failover bleibt aus, bis das behoben ist.</td></tr>
+            <tr id="ev-3211"><td><b>3211</b></td><td>Appliance scheint im Cluster zu laufen<br><span class="pill crit">kritisch</span></td><td>Ein Gast des Clusters trägt den Hostnamen dieser Appliance. Im Cluster ginge sie mit ihrem Standort unter. An einem dritten Standort betreiben.</td></tr>
+            <tr id="ev-3212"><td><b>3212</b></td><td>Zwei Standorte an denselben USVs<br><span class="pill warn">Warnung</span></td><td>Zwei Standorte hängen an denselben USVs und fallen daher immer gemeinsam aus. Jedem Standort die USV zuordnen, die ihn wirklich versorgt.</td></tr>
+            <tr id="ev-3213"><td><b>3213</b></td><td>Standort-Failover: HA-shutdown_policy<br><span class="pill warn">Warnung</span></td><td>Beim Standort-Failover folgen HA-Gäste eines ausfallenden Standorts der shutdown_policy des Datacenters; empfohlen ist <code>migrate</code>.</td></tr>
+            <tr id="ev-3214"><td><b>3214</b></td><td>Standort-Failover: Gesamtausfall nicht vorbereitbar<br><span class="pill warn">Warnung</span></td><td>Ein Gesamtausfall beginnt mit dem Deaktivieren von HA; das braucht Proxmox VE 9.2+ und „HA-Manager deaktivieren“ auf den Host-Karten.</td></tr>
+            <tr id="ev-3215"><td><b>3215</b></td><td>Standort-Failover: automatisches Wieder-scharf-Schalten aus<br><span class="pill warn">Warnung</span></td><td>Ohne automatisches Wieder-scharf-Schalten bleibt ein ausgefallener Standort bis zum manuellen Reset „unten“, ein späterer Ausfall des anderen ist dann immer ein Gesamt-Shutdown.</td></tr>
+            <tr id="ev-3216"><td><b>3216</b></td><td>Ceph verliert ohne einen Standort das Quorum<br><span class="pill warn">Warnung</span></td><td>Ohne diesen Standort bleibt weniger als die Hälfte der Ceph-Monitore, sein Ausfall ist daher immer ein Gesamt-Shutdown. Einen Tiebreaker-Monitor an einem dritten Standort ergänzen (Stretch Mode).</td></tr>
+            <tr id="ev-3217"><td><b>3217</b></td><td>Rest hat ohne einen Standort kein Quorum<br><span class="pill warn">Warnung</span></td><td>Ohne diesen Standort halten die übrigen Knoten keine Mehrheit der Corosync-Stimmen, sein Ausfall ist daher immer ein Gesamt-Shutdown. Eine Stimme an einem dritten Standort ergänzen: QDevice oder Witness-Knoten.</td></tr>
+            <tr id="ev-3218"><td><b>3218</b></td><td>Teilausfälle summieren sich<br><span class="pill ">Info</span></td><td>Ab drei Standorten summieren sich Teilausfälle: Sobald die weiterlaufenden Knoten das Quorum verlören, wird der Rest vorbereitet und als Ganzes heruntergefahren.</td></tr>
+            <tr id="ev-3219"><td><b>3219</b></td><td>Knoten ohne Standort<br><span class="pill ">Info</span></td><td>Diese Knoten tragen keinen Standort und zählen nie als tragfähig — richtig für einen Witness. Einem vollwertigen Knoten seinen Standort geben.</td></tr>
+          </tbody>
+        </table>
+        <h3>Selbsttest und Konfiguration</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Ereignis</th><th>Bedeutung und was zu tun ist</th></tr></thead>
+          <tbody>
+            <tr id="ev-4001"><td><b>4001</b></td><td>Selbsttest eines Hosts ok<br><span class="pill ">Info</span></td><td>Das Token dieses Hosts wurde angenommen und hat das Power-Management-Recht.</td></tr>
+            <tr id="ev-4002"><td><b>4002</b></td><td>Selbsttest eines Hosts fehlgeschlagen<br><span class="pill warn">Warnung / kritisch</span></td><td>Der Selbsttest konnte sich nicht anmelden oder dem Token fehlt das Power-Management-Recht — ein echter Ausfall würde hier scheitern. Das Detail nennt die Ursache.</td></tr>
+            <tr id="ev-4003"><td><b>4003</b></td><td>Host: Knotenname passt nicht zur API<br><span class="pill warn">Warnung / kritisch</span></td><td>Der Knotenname des Eintrags weicht vom Knoten hinter der API-URL ab. Kritisch, wenn mehrere Einträge eine URL teilen (dann adressiert der Name den Knoten), sonst nur eine Warnung.</td></tr>
+            <tr id="ev-4004"><td><b>4004</b></td><td>Host: unbekannte USV-Zuordnung<br><span class="pill crit">kritisch</span></td><td>Ein Host verweist auf eine USV, die nicht mehr konfiguriert ist; diese Zuordnung wird ignoriert. Auf der Host-Karte korrigieren.</td></tr>
+            <tr id="ev-4005"><td><b>4005</b></td><td>Unvollständige Konfiguration<br><span class="pill warn">Warnung / kritisch</span></td><td>Einer aktiven USV, einem Host oder einem Webhook fehlt eine Pflichtangabe (Adresse, Token, URL); das Detail nennt sie.</td></tr>
+            <tr id="ev-4006"><td><b>4006</b></td><td>Mehrere Hosts teilen eine API-URL<br><span class="pill warn">Warnung</span></td><td>Mehrere Hosts nutzen dieselbe API-URL. Ein schon ausgeschalteter Knoten kann den Shutdown für die anderen nicht weiterleiten — jedem Knoten eine eigene URL geben.</td></tr>
+            <tr id="ev-4007"><td><b>4007</b></td><td>Einstellung außerhalb des Bereichs — korrigiert<br><span class="pill warn">Warnung</span></td><td>Ein gespeicherter Wert lag außerhalb seines Bereichs und wurde beim Laden korrigiert; das Detail nennt den verwendeten Wert. Unter Einstellungen prüfen.</td></tr>
+            <tr id="ev-4008"><td><b>4008</b></td><td>Akkureserve kürzer als der Shutdown<br><span class="pill warn">Warnung</span></td><td>Der Shutdown im ungünstigsten Fall dauert länger als die Restlaufzeit, die der Auslöser lässt. Schwelle erhöhen oder Timeouts verkürzen.</td></tr>
+            <tr id="ev-4009"><td><b>4009</b></td><td>Dry-Run ist an<br><span class="pill warn">Warnung</span></td><td>Die Ziele sind bereit, aber Dry-Run ist noch an: Die Engine protokolliert nur, was sie täte. Nach dem Testen ausschalten.</td></tr>
+          </tbody>
+        </table>
+        <h3>Die Appliance</h3>
+        <table class="evref">
+          <thead><tr><th>Code</th><th>Ereignis</th><th>Bedeutung und was zu tun ist</th></tr></thead>
+          <tbody>
+            <tr id="ev-5001"><td><b>5001</b></td><td>Konfiguration gespeichert<br><span class="pill ">Info</span></td><td>Die Konfiguration wurde über die Weboberfläche gespeichert.</td></tr>
+            <tr id="ev-5002"><td><b>5002</b></td><td>Konfiguration exportiert<br><span class="pill ">Info</span></td><td>Eine Sicherung samt Secrets wurde heruntergeladen. Sicher aufbewahren.</td></tr>
+            <tr id="ev-5003"><td><b>5003</b></td><td>Konfiguration importiert<br><span class="pill warn">Warnung</span></td><td>Die Einstellungen wurden aus einer Sicherungsdatei übernommen.</td></tr>
+            <tr id="ev-5004"><td><b>5004</b></td><td>Systemeinstellungen nicht übernommen<br><span class="pill warn">Warnung</span></td><td>Die Konfiguration wurde gespeichert, NTP oder Zeitzone konnten aber nicht an den privilegierten Agenten übergeben werden. Den Agent-Dienst prüfen.</td></tr>
+            <tr id="ev-5005"><td><b>5005</b></td><td>Zustand zurückgesetzt<br><span class="pill ">Info</span></td><td>Alle Sperren und der Alarm wurden von Hand zurückgesetzt.</td></tr>
+            <tr id="ev-5006"><td><b>5006</b></td><td>Ereignisprotokoll geleert<br><span class="pill ">Info</span></td><td>Das Ereignisprotokoll wurde geleert.</td></tr>
+            <tr id="ev-5007"><td><b>5007</b></td><td>Verlauf geleert<br><span class="pill ">Info</span></td><td>Der Verlauf wurde geleert.</td></tr>
+            <tr id="ev-5010"><td><b>5010</b></td><td>Update hochgeladen<br><span class="pill warn">Warnung</span></td><td>Ein Update-Paket wurde hochgeladen und an den Agenten übergeben, der es installiert und den Dienst neu startet.</td></tr>
+            <tr id="ev-5011"><td><b>5011</b></td><td>Update installiert<br><span class="pill ">Info</span></td><td>Der Agent hat das Update installiert.</td></tr>
+            <tr id="ev-5012"><td><b>5012</b></td><td>Update fehlgeschlagen<br><span class="pill crit">kritisch</span></td><td>Der Agent konnte das Update nicht installieren; die bisherige Version läuft weiter. Das Detail nennt die Ursache.</td></tr>
+            <tr id="ev-5020"><td><b>5020</b></td><td>Webhook-Zustellung fehlgeschlagen<br><span class="pill warn">Warnung</span></td><td>Ein Webhook konnte nicht zugestellt werden (erster Fehler einer Serie; weitere werden nicht wiederholt). URL und Empfänger prüfen; das Dashboard zeigt die letzte Zustellung.</td></tr>
+            <tr id="ev-5021"><td><b>5021</b></td><td>E-Mail-Zustellung fehlgeschlagen<br><span class="pill warn">Warnung</span></td><td>Eine Mail konnte nicht zugestellt werden (erster Fehler einer Serie). Mails werden in eine Warteschlange gestellt und im Hintergrund gesendet, nie auf dem Shutdown-Pfad; jede wird über etwa 12 Minuten viermal versucht, dann verworfen. Server, Port, Verschlüsselung und Login prüfen und „Testmail senden“ nutzen.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
       <section class="card" id="changelog">
-        <h2 class="sec"><span class="n">12</span> Änderungsverlauf (Auszug)</h2>
+        <h2 class="sec"><span class="n">13</span> Änderungsverlauf (Auszug)</h2>
         <p class="muted">Vereinfachte, nutzersichtbare Highlights. Der vollständige technische
         Verlauf steht im <a href="https://github.com/ffind-dev/pve-ups/blob/main/CHANGELOG.md"
         target="_blank" rel="noopener">Changelog des GitHub-Repositories</a>.</p>
+
+        <div class="cl-ver">4.5.0 <span class="date">2026</span></div>
+        <ul>
+          <li><b>Standort-Failover erhält das Quorum des Clusters</b>: Ein Teilausfall ist nur
+          erlaubt, solange die weiterlaufenden Knoten Corosync-Quorum und Ceph-Monitor-Mehrheit
+          behalten; sonst geht der Rest vorbereitet herunter, statt von HA per Fencing neu gestartet zu werden. Siehe
+          <a href="#cluster-sites-quorum">Quorum</a>.</li>
+          <li><b>Stromausfall simulieren</b> in einem eigenen Reiter und <b>echte Ausfälle abspielen</b> im
+          Verlauf — derselbe Entscheidungscode wie bei einem echten Ausfall, Schritt für
+          Schritt im Versorgungsdiagramm, mit dem Grund, warum jeder Host geht oder bleibt.
+          Siehe <a href="#simulation">Simulation</a> und <a href="#history-replay">Wiedergabe</a>.</li>
+          <li><b>Feste Ereigniscodes</b> an jedem Ereignis und jeder Benachrichtigung, jeder in
+          der neuen <a href="#events">Ereignisreferenz</a> erklärt und im Ereignisprotokoll
+          filterbar.</li>
+          <li><b>E-Mail-Benachrichtigungen</b>, die nie Akkulaufzeit kosten
+          (<a href="#email">E-Mail</a>); Zeiten in der Zeitzone der Appliance als
+          2026-12-04 08:29:13; die NUT-Eingangsspannung im Dashboard und im Verlauf.</li>
+        </ul>
 
         <div class="cl-ver">4.4.0 <span class="date">2026</span></div>
         <ul>

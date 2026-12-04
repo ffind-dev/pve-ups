@@ -414,6 +414,14 @@ class UpsState:
     power_w: Optional[int] = None
     power_estimated: bool = False
     power_nominal_w: Optional[int] = None
+    # Input (utility) voltage, its nominal value, and the result of the last battery self
+    # test (#52). Informational only, like load and power. Read from NUT, which delivers
+    # them with every poll at no extra cost; the SNMP profiles do not ask for them, because
+    # one more object in the standard GET is one more reason for a v1 or non-conforming
+    # agent to refuse the whole poll — and a refused poll is an unreachable UPS.
+    input_voltage: Optional[float] = None
+    input_voltage_nominal: Optional[float] = None
+    test_result: Optional[str] = None
     error: Optional[str] = None
     raw: dict = field(default_factory=dict)
     # Which MIB profile produced this state ("" for sources without one, e.g. NUT).

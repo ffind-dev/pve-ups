@@ -4272,9 +4272,10 @@ def test_json_payload_stays_backwards_compatible():
 
     kwargs = notify._render_json("[PVE-UPS] Subject", "Body.", "warning", _SNAPSHOT)
 
-    # subject/body/status are the 3.0-3.3 contract; severity is additive.
+    # subject/body/status are the 3.0-3.3 contract; severity and event_code are additive.
     assert kwargs["json"] == {"subject": "[PVE-UPS] Subject", "body": "Body.",
-                              "severity": "warning", "status": _SNAPSHOT}
+                              "severity": "warning", "event_code": None,
+                              "status": _SNAPSHOT}
     assert "headers" not in kwargs  # httpx sets application/json itself
 
 
@@ -5632,6 +5633,11 @@ def _cluster_routes(*, is_cluster=True, quorate=1, permissions=None, flags=None,
         "/cluster/ha/status": _FakeJson(200, {"data": index}),
         "/cluster/ha/status/current": _FakeJson(200, {"data": current}),
         "/cluster/options": _FakeJson(200, {"data": {"ha": {"shutdown_policy": shutdown_policy}}}),
+        "/cluster/config/join": _FakeJson(200, {"data": {"nodelist": [
+            {"name": f"pve0{i}", "nodeid": str(i), "quorum_votes": "1"} for i in (1, 2, 3)
+        ]}}),
+        # No QDevice on this node: the client socket is absent and the API answers {}.
+        "/cluster/config/qdevice": _FakeJson(200, {"data": {}}),
     }
     for g in guest_list:
         routes[f"/nodes/{g['node']}/{g['type']}/{g['vmid']}/config"] = _FakeJson(
@@ -5640,7 +5646,8 @@ def _cluster_routes(*, is_cluster=True, quorate=1, permissions=None, flags=None,
     # without it gets a refusal rather than a helpful answer.
     if not perms.get("Sys.Audit"):
         for path in ("/cluster/status", "/cluster/ceph/status", "/cluster/ceph/flags",
-                     "/cluster/ha/status/current", "/cluster/options"):
+                     "/cluster/ha/status/current", "/cluster/options",
+                     "/cluster/config/join", "/cluster/config/qdevice"):
             routes[path] = _FakeJson(403, {})
     # A cluster without Ceph: pveceph was never initialised, so these endpoints exist in
     # the schema but die on the missing config — a 500, NOT a 403. Telling those two apart
@@ -6885,7 +6892,13 @@ class _CephServer:
                  disarm_works=True, has_disarm=True, has_ceph=True, guests=None,
                  guest_ignores_shutdown=(), guest_stop_fails=(), shutdown_delay=0,
                  vm_audit=True, vm_power=True, ds_audit=True, mons=("pve01", "pve02"),
-                 self_on_ceph=False, ha_services=1, nodes=("pve01", "pve02")):
+                 self_on_ceph=False, ha_services=1, nodes=("pve01", "pve02"),
+                 qdevice=None, votes=None, votes_readable=True):
+        # Corosync votes (#57): one per node unless ``votes`` says otherwise; ``qdevice``
+        # is the State the QDevice client reports (None = no QDevice on this node).
+        self.qdevice = qdevice
+        self.votes = dict(votes or {})
+        self.votes_readable = votes_readable
         self.flags = {f: False for f in
                       ("noout", "nobackfill", "norecover", "norebalance")}
         self.bulk_supported = bulk_supported
@@ -6966,6 +6979,17 @@ class _CephServer:
             ] + [{"type": "node", "name": n, "online": 1} for n in self.nodes]})
         if url == "/cluster/options":
             return _FakeJson(200, {"data": {"ha": {"shutdown_policy": "freeze"}}})
+        if url == "/cluster/config/join":
+            if not self.votes_readable:
+                return _FakeJson(500, {})
+            return _FakeJson(200, {"data": {"nodelist": [
+                {"name": n, "nodeid": str(i + 1), "quorum_votes": str(self.votes.get(n, 1))}
+                for i, n in enumerate(self.nodes)
+            ]}})
+        if url == "/cluster/config/qdevice":
+            if self.qdevice is None:
+                return _FakeJson(200, {"data": {}})
+            return _FakeJson(200, {"data": {"Model": "Net", "State": self.qdevice}})
         if url.startswith("/cluster/ceph/") and not self.has_ceph:
             # pveceph never initialised: the endpoint dies on the missing config (500),
             # which is what distinguishes "no Ceph" from "not permitted" (403).
@@ -8483,8 +8507,12 @@ async def test_cluster_probe_records_every_query_with_its_outcome(_import_target
         "appliance guest",
         "/cluster/ceph/flags", "/cluster/ha/status", "/cluster/ha/status/current",
         "/cluster/options",
-    }
+    }, "without a site, the corosync votes are not asked for"
     assert {e["status"] for e in entries.values()} <= set(CLUSTER_PROBE_STATUSES)
+    # With a site, site failover counts the votes: both reads appear in the panel.
+    sited = await main.api_test_host(_host_payload(cluster=True, cluster_site="A"))
+    names = {e["name"] for e in sited["cluster"]["entries"]}
+    assert {"/cluster/config/join", "/cluster/config/qdevice"} <= names
     # The one line that would have answered the question on real hardware.
     assert "armed-state=disarmed" in entries["/cluster/ha/status/current"]["value"]
     assert "0 HA services" in entries["/cluster/ha/status/current"]["value"]
@@ -9307,7 +9335,7 @@ async def test_no_reserve_warning_when_the_reserve_is_long_enough():
 
 def test_the_shutdown_budget_counts_the_stages_that_really_run():
     """One term per thing that happens in sequence — not one per kind of thing."""
-    from app.engine import shutdown_budget_s
+    from app.engine import TRACE_FLUSH_S, shutdown_budget_s
     from app import targets as targets_mod
 
     th = Thresholds(host_shutdown_timeout_s=60, cluster_prep_timeout_s=60,
@@ -9330,7 +9358,9 @@ def test_the_shutdown_budget_counts_the_stages_that_really_run():
         PveHostConfig(name="c", api_url="x", order=1),
         PveHostConfig(name="me", api_url="x", this_host=True, order=0),
     ])
-    assert shutdown_budget_s(three) == 4 * stage
+    # ... plus the bounded flush of the outage recording before the own stage (#59).
+    flush = int(TRACE_FLUSH_S + 0.999)
+    assert shutdown_budget_s(three) == 4 * stage + flush
 
     # A disabled host does not cost a stage.
     assert shutdown_budget_s(AppConfig(thresholds=th, hosts=[
@@ -9348,7 +9378,7 @@ def test_the_shutdown_budget_counts_the_stages_that_really_run():
     own_host_alone = AppConfig(thresholds=th, hosts=[
         PveHostConfig(name="me", api_url="x", this_host=True),
     ])
-    assert shutdown_budget_s(own_host_alone) == stage  # one stage, nothing before it
+    assert shutdown_budget_s(own_host_alone) == stage + flush  # one stage, no retry pass
 
     # With the cluster preparation on, its budget comes first — plus the inspection,
     # which on a cold start runs from inside the shutdown path (once per cluster).
@@ -9998,7 +10028,11 @@ def _site_srv(**kw):
         {"vmid": 100, "node": "pve02", "type": "qemu", "name": "web", "status": "running"},
         {"vmid": 101, "node": "pve04", "type": "lxc", "name": "db", "status": "running"},
     ])
-    kw.setdefault("mons", ("pve01", "pve02", "pve03"))
+    # A real two-room cluster needs a vote and a monitor at a third location, or neither
+    # room can carry on alone (#57): a connected QDevice, and a tiebreaker MON that is no
+    # node of the cluster. Without them every partial outage is a full one.
+    kw.setdefault("mons", ("pve01", "pve03", "tiebreaker"))
+    kw.setdefault("qdevice", "Connected")
     return _SiteServer(**kw)
 
 
@@ -10359,7 +10393,8 @@ async def test_site_failover_preview_describes_every_site(monkeypatch):
 
     assert "site A fails alone -> pve01, pve02 go down, HA moves their guests" in msg
     assert "site B fails alone -> pve03, pve04 go down" in msg
-    assert "no complete site left -> the steps above, then every node" in msg
+    assert ("no complete site left, or the nodes still up would lose quorum -> the steps "
+            "above, then every node") in msg
 
 
 @pytest.mark.asyncio
@@ -10809,3 +10844,771 @@ def test_upsfromcard_sends_the_rated_power():
     )
     body = re.search(r"function upsFromCard\(div\)\s*\{(.*?)\n\}", app_js, re.DOTALL)
     assert body and "nominal_power_w" in body.group(1)
+
+
+# --- site failover keeps the rest quorate (#57) -------------------------------
+def _three_site_engine(monkeypatch, srv):
+    """Three single-node sites, each on its own UPS — the 3-node Ceph cluster of #57."""
+    from app import cluster
+    from app.config import ApplianceConfig, Thresholds
+
+    monkeypatch.setattr(cluster.httpx, "AsyncClient", srv)
+    monkeypatch.setattr(cluster, "_VERIFY_INTERVAL_S", 0.01)
+    monkeypatch.setattr(cluster, "_GUEST_POLL_INTERVAL_S", 0.01)
+    feeds = {"pve01": "a", "pve02": "b", "pve03": "c"}
+    hosts = [
+        PveHostConfig(name=n, api_url=f"https://{n}:8006", token_id="ups@pve!x",
+                      token_secret="s", cluster=True, cluster_ceph=True,
+                      cluster_ha_disarm=True, ups_ids=[u], order=i, cluster_site=n.upper())
+        for i, (n, u) in enumerate(feeds.items())
+    ]
+    cfg = AppConfig(
+        dry_run=False,
+        ups=[SnmpConfig(id=u, host=f"10.0.0.{i + 1}", name=f"UPS-{u.upper()}")
+             for i, u in enumerate(feeds.values())],
+        hosts=hosts,
+        appliance=ApplianceConfig(self_external=True),
+        thresholds=Thresholds(on_battery_low=True, on_battery_seconds=None,
+                              runtime_below_minutes=None, charge_below_percent=None,
+                              cluster_prep_timeout_s=5,
+                              cluster_guest_shutdown_timeout_s=5),
+    )
+    eng = Engine(cfg)
+    for h in hosts:
+        eng.host_states[h.key] = {"cluster_name": "prod"}
+    for u in feeds.values():
+        eng.ups_rt[u].state = UpsState(reachable=True, power_source="mains")
+    return eng
+
+
+def _three_site_srv(**kw):
+    kw.setdefault("nodes", ("pve01", "pve02", "pve03"))
+    kw.setdefault("mons", ("pve01", "pve02", "pve03"))
+    kw.setdefault("guests", [
+        {"vmid": 100, "node": "pve01", "type": "qemu", "name": "web", "status": "running"},
+        {"vmid": 101, "node": "pve02", "type": "qemu", "name": "db", "status": "running"},
+    ])
+    return _SiteServer(**kw)
+
+
+@pytest.mark.asyncio
+async def test_site_failover_never_leaves_one_node_of_three_running_alone(monkeypatch):
+    """#57: the first single-node site goes down alone (two of three stay quorate); when
+    the second one fails, the last node would be on its own without corosync quorum and
+    without the MON majority — so the rest is prepared and shut down as a whole."""
+    srv = _three_site_srv()
+    eng = _three_site_engine(monkeypatch, srv)
+    events = _notify_recorder(eng)
+    fired = _fire_recorder(eng)
+
+    _ups_low(eng, "a")
+    await eng._evaluate()
+    assert [n for n, _ in fired] == ["pve01"]
+    assert _disarms(srv) == 0
+    assert eng.cluster_episode_mode == {"prod": "partial"}
+
+    srv.offline = {"pve01"}
+    _ups_low(eng, "b")
+    await eng._evaluate()
+
+    assert {n for n, _ in fired} == {"pve01", "pve02", "pve03"}
+    assert _disarms(srv) == 1
+    assert eng.cluster_episode_mode == {"prod": "full"}
+    full = [b for s, _, b in events
+            if s == "Cluster prod: the rest would lose quorum - full shutdown"]
+    assert full, [s for s, _, _ in events]
+    assert "corosync quorum (1 of 3 node votes" in full[0]
+    assert "Ceph monitor majority (1 of 3 MONs)" in full[0]
+    assert "pve03" in full[0]
+
+
+@pytest.mark.asyncio
+async def test_site_failover_two_rooms_without_a_third_vote_go_down_as_a_whole(monkeypatch):
+    """2+2 without a QDevice: site B is complete, but two of four votes are no majority."""
+    srv = _site_srv(qdevice=None)
+    eng = _site_engine(monkeypatch, srv)
+    events = _notify_recorder(eng)
+    fired = _fire_recorder(eng)
+
+    await eng._evaluate()
+
+    assert [n for n, _ in fired] == ["pve01", "pve02", "pve03", "pve04"]
+    assert _disarms(srv) == 1
+    full = [b for s, _, b in events
+            if s == "Cluster prod: the rest would lose quorum - full shutdown"]
+    assert full and "2 of 4 node votes" in full[0]
+    assert "HA would fence them" in full[0]
+    assert "Ceph" not in full[0].split("would lose", 1)[1], "the MONs are fine here"
+
+
+@pytest.mark.asyncio
+async def test_site_failover_a_disconnected_qdevice_casts_no_vote(monkeypatch):
+    srv = _site_srv(qdevice="Disconnected")
+    eng = _site_engine(monkeypatch, srv)
+    _notify_recorder(eng)
+    _fire_recorder(eng)
+
+    await eng._evaluate()
+
+    assert eng.cluster_episode_mode == {"prod": "full"}
+
+
+@pytest.mark.asyncio
+async def test_site_failover_goes_full_when_the_monitor_majority_is_in_the_failing_site(
+    monkeypatch
+):
+    srv = _site_srv(mons=("pve01", "pve02", "pve03"))
+    eng = _site_engine(monkeypatch, srv)
+    events = _notify_recorder(eng)
+    _fire_recorder(eng)
+
+    await eng._evaluate()
+
+    full = [b for s, _, b in events
+            if s == "Cluster prod: the rest would lose quorum - full shutdown"]
+    assert full and "Ceph monitor majority (1 of 3 MONs)" in full[0]
+    assert "corosync" not in full[0], "the QDevice keeps corosync quorate"
+
+
+@pytest.mark.asyncio
+async def test_site_failover_unreadable_votes_count_one_per_node(monkeypatch):
+    """The join information is unreadable: one vote per node is assumed, which is what
+    the cluster has here — with the QDevice, site B still carries on."""
+    srv = _site_srv(votes_readable=False)
+    eng = _site_engine(monkeypatch, srv)
+    _notify_recorder(eng)
+    fired = _fire_recorder(eng)
+
+    await eng._evaluate()
+
+    assert [n for n, _ in fired] == ["pve01", "pve02"]
+    assert eng.cluster_episode_mode == {"prod": "partial"}
+
+
+def test_quorum_after_counts_votes_qdevice_and_monitors():
+    from app.cluster import ClusterInfo, quorum_after
+
+    info = ClusterInfo(nodes=["a", "b", "c", "d"], mon_nodes=["a", "c", "tie"])
+    assert not quorum_after(info, {"c", "d"}).corosync_ok        # 2 of 4
+    info.qdevice_connected = True
+    assert quorum_after(info, {"c", "d"}).ok                      # 2 of 4 + QDevice
+    assert not quorum_after(info, {"d"}).corosync_ok              # 1 of 4 + QDevice
+    # Weighted votes are counted as configured, nodes missing from the list as one.
+    info = ClusterInfo(nodes=["a", "b", "c"], node_votes={"a": 3})
+    assert quorum_after(info, {"a"}).ok                           # 3 of 5
+    assert not quorum_after(info, {"b", "c"}).ok                  # 2 of 5
+    # A MON that is no node of the cluster (a stretch tiebreaker) counts as up.
+    info = ClusterInfo(nodes=["a", "b"], mon_nodes=["a", "b", "tie"], qdevice_connected=True)
+    assert quorum_after(info, {"b"}).mon_ok                        # b + tie
+    assert not quorum_after(ClusterInfo(nodes=["a", "b"], mon_nodes=["a", "b"],
+                                        qdevice_connected=True), {"b"}).mon_ok
+
+
+@pytest.mark.asyncio
+async def test_site_failover_selftest_names_a_site_without_which_the_rest_has_no_quorum(
+    monkeypatch
+):
+    srv = _site_srv(qdevice=None)
+    eng = _site_engine(monkeypatch, srv)
+    events = _notify_recorder(eng)
+
+    await eng._check_clusters()
+
+    hints = {s: b for s, _, b in events}
+    assert "Cluster prod: the rest has no quorum without site A" in hints
+    assert "Cluster prod: the rest has no quorum without site B" in hints
+    assert "No QDevice vote was found" in hints["Cluster prod: the rest has no quorum without site A"]
+
+
+@pytest.mark.asyncio
+async def test_site_failover_selftest_explains_that_partial_outages_add_up(monkeypatch):
+    srv = _three_site_srv()
+    eng = _three_site_engine(monkeypatch, srv)
+    events = _notify_recorder(eng)
+    quiet: list[str] = []
+    eng._log_quiet = lambda s, b, sev: quiet.append(s)  # type: ignore[assignment]
+
+    await eng._check_clusters()
+
+    # Any single node of three may fail alone: no hint about a single site.
+    assert not [s for s, _, _ in events if "has no quorum without site" in s]
+    assert "Cluster prod: partial outages add up" in quiet
+
+
+# --- interactive test shutdown (#58): the real engine, sandboxed ------------------
+def _sim_codes(result):
+    return [s["code"] for s in result["steps"] if s["code"] is not None]
+
+
+def _sim_down(result):
+    return [r["name"] for r in result["why"] if r["result"] == "down"]
+
+
+@pytest.mark.asyncio
+async def test_simulation_of_one_room_is_a_partial_outage_and_touches_nothing(monkeypatch):
+    from app import engine as engine_mod, simulate
+
+    srv = _site_srv()
+    eng = _site_engine(monkeypatch, srv)
+    _notify_recorder(eng)
+    await eng._check_clusters()
+    calls_before = len(srv.calls)
+    fired_before = dict(eng.host_fired)
+
+    result = await simulate.simulate(eng, {"a": "low", "b": "mains"})
+
+    assert len(srv.calls) == calls_before, "a simulation must not talk to any host"
+    assert eng.host_fired == fired_before and not eng.cluster_prepared
+    assert not engine_mod.STATE_PATH.exists() or eng.ups_rt, "the real engine is untouched"
+    codes = _sim_codes(result)
+    assert 1001 in codes and 1003 in codes and 3201 in codes
+    assert 3001 not in codes, "a partial outage prepares nothing"
+    assert _sim_down(result) == ["pve01", "pve02"]
+    stages = {r["name"]: r["stage"] for r in result["why"] if r["result"] == "down"}
+    assert stages == {"pve01": 1, "pve02": 2}
+
+
+@pytest.mark.asyncio
+async def test_simulation_is_interactive_and_shows_the_quorum_rule_of_57(monkeypatch):
+    """Room A first, room B a while later — the second step prepares the rest."""
+    from app import simulate
+
+    srv = _three_site_srv()
+    eng = _three_site_engine(monkeypatch, srv)
+    _notify_recorder(eng)
+    await eng._check_clusters()
+
+    s = simulate.SimSession(eng)
+    s.set_ups({"a": "low"})
+    await s.advance(60)
+    first = s.result()
+    assert _sim_down(first) == ["pve01"] and 3201 in _sim_codes(first)
+
+    s.set_ups({"b": "low"})
+    await s.advance(60)
+    result = s.result()
+    assert 3203 in _sim_codes(result), "the rest would lose quorum"
+    assert set(_sim_down(result)) == {"pve01", "pve02", "pve03"}
+    full = next(st for st in result["steps"] if st["code"] == 3203)
+    assert full["t"] >= 60
+
+
+@pytest.mark.asyncio
+async def test_simulation_battery_then_unreachable_follows_the_engine():
+    """On battery first, unreachable a minute later: 'continue the shutdown on loss' keeps
+    the countdown running — exactly the engine's own rule, not a model of it."""
+    from app import simulate
+
+    cfg = AppConfig(
+        dry_run=True,
+        ups=[SnmpConfig(id="a", host="10.0.0.1", name="UPS-A")],
+        hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006",
+                             token_id="u@pve!t", token_secret="s")],
+        thresholds=Thresholds(on_battery_seconds=300, runtime_below_minutes=None,
+                              charge_below_percent=None, on_battery_low=False,
+                              unreachable_alarm_after_polls=2),
+    )
+    eng = Engine(cfg)
+    s = simulate.SimSession(eng)
+    s.set_ups({"a": "battery"})
+    await s.advance(60)
+    s.set_ups({"a": "lost"})
+    await s.advance(400)
+    result = s.result()
+
+    assert _sim_down(result) == ["pve01"]
+    codes = _sim_codes(result)
+    assert 1016 in codes, "the countdown continues on the local clock"
+    down = next(st for st in result["steps"] if st["code"] == 2001)
+    assert 290 <= down["t"] <= 320
+
+
+@pytest.mark.asyncio
+async def test_simulation_of_a_lost_ups_triggers_only_on_prolonged_loss():
+    from app import simulate
+
+    cfg = AppConfig(
+        ups=[SnmpConfig(id="a", host="10.0.0.1", name="UPS-A")],
+        hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006",
+                             token_id="u@pve!t", token_secret="s")],
+    )
+    eng = Engine(cfg)
+    assert _sim_down(await simulate.simulate(eng, {"a": "lost"})) == []
+
+    cfg.thresholds.comm_loss_shutdown_after_min = 5
+    result = await simulate.simulate(eng, {"a": "lost"})
+    assert _sim_down(result) == ["pve01"]
+    down = next(st for st in result["steps"] if st["code"] == 2001)
+    assert 300 <= down["t"] <= 340
+
+
+@pytest.mark.asyncio
+async def test_simulation_and_policy_waits_for_every_feed():
+    from app import simulate
+
+    cfg = AppConfig(
+        ups=[SnmpConfig(id="a", host="10.0.0.1", name="UPS-A"),
+             SnmpConfig(id="b", host="10.0.0.2", name="UPS-B")],
+        hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006",
+                             token_id="u@pve!t", token_secret="s", ups_ids=["a", "b"],
+                             ups_policy="all")],
+    )
+    eng = Engine(cfg)
+    result = await simulate.simulate(eng, {"a": "low"})
+    assert result["why"][0]["result"] == "stays"
+    cfg.hosts[0].ups_policy = "any"
+    assert _sim_down(await simulate.simulate(eng, {"a": "low"})) == ["pve01"]
+
+
+@pytest.mark.asyncio
+async def test_simulation_warns_when_the_own_node_goes_while_others_stay():
+    from app import simulate
+
+    cfg = AppConfig(
+        ups=[SnmpConfig(id="a", host="10.0.0.1", name="UPS-A"),
+             SnmpConfig(id="b", host="10.0.0.2", name="UPS-B")],
+        hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006", token_id="u@pve!t",
+                             token_secret="s", ups_ids=["a"], this_host=True),
+               PveHostConfig(name="pve02", api_url="https://pve02:8006", token_id="u@pve!t",
+                             token_secret="s", ups_ids=["b"])],
+    )
+    result = await simulate.simulate(Engine(cfg), {"a": "low"})
+    assert {"kind": "own_node_down", "host": "pve01", "staying": ["pve02"]} in result["warnings"]
+
+
+@pytest.mark.asyncio
+async def test_simulation_never_reaches_the_outside_world(monkeypatch, caplog, tmp_path):
+    """Every way out of the engine fails loudly here; the simulation must not take one."""
+    from app import cluster, db, engine as engine_mod, notify, simulate, targets
+
+    def boom(*a, **k):
+        raise AssertionError("the simulation reached the outside world")
+
+    async def aboom(*a, **k):
+        boom()
+
+    for mod, name in ((targets, "shutdown"), (cluster, "inspect"), (cluster, "prepare"),
+                      (cluster, "online_nodes"), (notify, "notify")):
+        monkeypatch.setattr(mod, name, aboom)
+    monkeypatch.setattr(db, "log_event", boom)
+    state_file = tmp_path / "sim-state.json"
+    monkeypatch.setattr(engine_mod, "STATE_PATH", state_file)
+
+    cfg = AppConfig(
+        ups=[SnmpConfig(id="a", host="10.0.0.1", name="UPS-A")],
+        hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006",
+                             token_id="u@pve!t", token_secret="s", cluster=True,
+                             cluster_ceph=True)],
+    )
+    eng = Engine(cfg)
+    with caplog.at_level("DEBUG", logger="pve-usv.engine"):
+        result = await simulate.simulate(eng, {"a": "low"})
+    assert _sim_down(result) == ["pve01"]
+    assert not state_file.exists(), "no state file written"
+    assert not [r for r in caplog.records if r.name == "pve-usv.engine"], "engine log silent"
+
+
+def test_engine_reaches_the_outside_world_only_through_its_io():
+    """The guarantee the simulation rests on: no Engine method calls these directly."""
+    import ast
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent / "app" / "engine.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    io_calls = {("targets", "shutdown"), ("targets", "test_connection"),
+                ("targets", "verify_node"), ("cluster", "inspect"), ("cluster", "prepare"),
+                ("cluster", "restore"), ("cluster", "online_nodes"), ("notify", "notify"),
+                ("db", "log_event"), ("db", "prune")}
+    engine_cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Engine")
+    bad = []
+    for node in ast.walk(engine_cls):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(
+                node.func.value, ast.Name):
+            if (node.func.value.id, node.func.attr) in io_calls:
+                bad.append(f"line {node.lineno}: {node.func.value.id}.{node.func.attr}()")
+    assert not bad, "Engine bypasses self.io:\n" + "\n".join(bad)
+
+
+@pytest.mark.asyncio
+async def test_the_simulation_matches_a_real_engine_run(monkeypatch):
+    """Differential: the same outage through the live engine (fake cluster API, recorded
+    shutdowns) and through the simulation must shut down the same hosts in the same
+    order and take the same cluster decision."""
+    from app import simulate, targets
+
+    sent = []
+
+    async def fake_shutdown(host, **kw):
+        sent.append(host.name)
+        return True, "ok"
+
+    for srv_kw, sim_ups in (({}, {"a": "low", "b": "mains"}),
+                            ({"qdevice": None}, {"a": "low", "b": "mains"})):
+        sent.clear()
+        srv = _site_srv(**srv_kw)
+        eng = _site_engine(monkeypatch, srv)
+        monkeypatch.setattr(targets, "shutdown", fake_shutdown)
+        events = _notify_recorder(eng)
+        await eng._check_clusters()
+
+        sim = await simulate.simulate(eng, sim_ups)
+
+        for _ in range(3):
+            await eng._evaluate()
+        real_codes = [getattr(s, "code", None) for s, _, _ in events]
+        assert sent == _sim_down(sim), (srv_kw, sent, _sim_down(sim))
+        for code in (3201, 3202, 3203):
+            assert (code in real_codes) == (code in _sim_codes(sim)), (srv_kw, code)
+
+
+def test_decide_host_trigger_and_stages_are_the_engine_rules():
+    from app import decide
+
+    fired = {"a": "low"}
+    assert decide.host_trigger("all", ["a", "b"], ["a", "b"], fired) is None
+    assert decide.host_trigger("any", ["a", "b"], ["a", "b"], fired) == "a: low"
+    assert decide.host_trigger("all", ["a", "zz"], ["a"], fired) == "a: low"
+    assert decide.host_trigger("all", [], ["a"], fired) is None
+    hosts = [PveHostConfig(name=n, api_url=f"https://{n}:8006", token_id="u@pve!t",
+                           token_secret="s", order=o, this_host=th)
+             for n, o, th in (("p1", 0, False), ("p2", 0, False), ("p3", 1, False),
+                              ("p4", 0, True))]
+    assert [[h.name for h in g] for g in decide.stages(hosts, lambda h: h)] == [
+        ["p1", "p2"], ["p3"], ["p4"]]
+
+
+@pytest.mark.asyncio
+async def test_every_battery_timer_is_restored_and_each_one_logged(caplog):
+    """Each restored timer writes an event, and every event is offered to the outage
+    trace (#59). When the trace state was declared after _restore_state(), the first event
+    raised, the restore loop died with it, and every further UPS lost its countdown."""
+    th = Thresholds(on_battery_seconds=600, runtime_below_minutes=None,
+                    charge_below_percent=None, on_battery_low=False)
+    cfg = AppConfig(dry_run=True, ups=[SnmpConfig(id="u1", host="10.0.0.1"),
+                                       SnmpConfig(id="u2", host="10.0.0.2")],
+                    hosts=[PveHostConfig(name="pve01", api_url="x", ups_ids=["u1", "u2"])],
+                    thresholds=th)
+    eng1 = Engine(cfg)
+    for uid in ("u1", "u2"):
+        eng1.ups_rt[uid].state = UpsState(reachable=True, power_source="battery")
+    await eng1._evaluate()
+
+    with caplog.at_level("WARNING"):
+        eng2 = Engine(cfg)
+
+    assert eng2.ups_rt["u1"].on_battery_since is not None
+    assert eng2.ups_rt["u2"].on_battery_since is not None
+    assert "restore failed" not in caplog.text
+
+
+# --- release review 4.5.0: the new features never reach the real shutdown -------------
+def _sim_cfg(hosts=12):
+    return AppConfig(
+        ups=[SnmpConfig(id=f"u{i}", host=f"10.0.0.{i}", name=f"UPS{i}") for i in range(4)],
+        hosts=[PveHostConfig(name=f"pve{i:02d}", api_url=f"https://pve{i}:8006",
+                             token_id="u@pve!t", token_secret="s", ups_ids=[f"u{i % 4}"],
+                             order=i % 3) for i in range(hosts)],
+        thresholds=Thresholds(on_battery_seconds=None, runtime_below_minutes=None,
+                              charge_below_percent=None, on_battery_low=True),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_simulation_never_holds_the_event_loop_the_real_engine_runs_on():
+    """The sandbox IO answers at once, so a run that never yields would starve the real
+    engine - its polls, its timeouts, a shutdown in flight. Measured with a heartbeat."""
+    import asyncio
+    import time
+    from app import simulate
+
+    gaps: list[float] = []
+    stop = False
+
+    async def heartbeat():
+        last = time.perf_counter()
+        while not stop:
+            await asyncio.sleep(0.005)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+
+    beat = asyncio.create_task(heartbeat())
+    await asyncio.sleep(0.02)
+    s = simulate.SimSession(Engine(_sim_cfg()))
+    s.set_ups({"u0": "battery"})
+    await s.advance(12 * 3600)
+    await simulate.simulate(Engine(_sim_cfg()), {"u0": "battery", "u1": "lost"})
+    stop = True
+    await beat
+    assert max(gaps) < 0.1, f"the event loop was held for {max(gaps):.2f}s"
+
+
+@pytest.mark.asyncio
+async def test_a_simulation_is_bounded_in_wall_clock_time(monkeypatch):
+    import time
+    from app import simulate
+
+    monkeypatch.setattr(simulate, "MAX_WALL_S", 0.2)
+    eng = Engine(_sim_cfg())
+    t0 = time.monotonic()
+    await simulate.simulate(eng, {"u0": "battery"})
+    assert time.monotonic() - t0 < 1.5
+
+
+@pytest.mark.asyncio
+async def test_no_simulation_while_a_real_outage_is_handled(_import_target):
+    """409 for every way into a simulation, and running sessions are dropped."""
+    from fastapi import HTTPException
+
+    main, _ = _import_target
+    main.engine.cfg.ups = [SnmpConfig(id="a", host="10.0.0.1", name="UPS-A")]
+    main.engine._sync_runtimes()
+    main._SIM_SESSIONS.clear()
+
+    started = await main.api_sim_start(main.SimulateBody(ups={"a": "battery"}))
+    sid = started["sid"]
+    assert sid in main._SIM_SESSIONS
+
+    main.engine.ups_rt["a"].state = UpsState(reachable=True, power_source="battery")
+    assert main.engine.outage_active()
+    for call in (
+        lambda: main.api_sim_start(main.SimulateBody(ups={})),
+        lambda: main.api_test_simulate(main.SimulateBody(ups={})),
+        lambda: main.api_sim_advance(sid, main.SimAdvanceBody(seconds=60)),
+        lambda: main.api_sim_ups(sid, main.SimulateBody(ups={"a": "mains"})),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await call()
+        assert exc.value.status_code == 409 and exc.value.detail == main.SIM_BLOCKED
+    assert not main._SIM_SESSIONS, "running sessions are dropped"
+    assert (await main.api_sim_stop(sid))["ok"], "ending one is always allowed"
+
+
+@pytest.mark.asyncio
+async def test_a_real_outage_that_begins_during_a_simulation_step_ends_it(_import_target):
+    """The guard at the start of a request is not enough: a step may run for seconds,
+    and a real outage starting meanwhile must stop it at the next poll, not at the end."""
+    from fastapi import HTTPException
+    from app import simulate
+
+    main, _ = _import_target
+    main.engine.cfg.ups = [SnmpConfig(id="a", host="10.0.0.1", name="UPS-A")]
+    main.engine._sync_runtimes()
+    main._SIM_SESSIONS.clear()
+    started = await main.api_sim_start(main.SimulateBody(ups={"a": "battery"}))
+    sid = started["sid"]
+    session = main._SIM_SESSIONS[sid]
+
+    steps = 0
+    real_tick = session._tick
+
+    async def tick(dt):
+        nonlocal steps
+        steps += 1
+        if steps == 3:  # the real UPS goes on battery in the middle of the step
+            main.engine.ups_rt["a"].state = UpsState(reachable=True, power_source="battery")
+        await real_tick(dt)
+
+    session._tick = tick
+    with pytest.raises(HTTPException) as exc:
+        await main.api_sim_advance(sid, main.SimAdvanceBody(seconds=3600))
+    assert exc.value.status_code == 409 and exc.value.detail == main.SIM_BLOCKED
+    assert steps == 3, "no step after the real outage began"
+    assert session.elapsed() < 3600 and not main._SIM_SESSIONS
+
+    # run_to_end() stops the same way.
+    s = simulate.SimSession(main.engine)
+    assert s._real_outage() and s.blocked
+    await s.run_to_end()
+    assert s.elapsed() <= 0
+    main.engine.ups_rt["a"].state = UpsState(reachable=True, power_source="mains")
+
+
+@pytest.mark.asyncio
+async def test_the_trace_resume_never_stops_the_engine(monkeypatch, tmp_path):
+    """It runs before the poll loop and outside its guard: whatever it meets, it returns."""
+    from app import trace
+
+    trace.apply([("open", 1, 1.0, {})])
+    monkeypatch.setattr(trace, "open_outage", lambda *a, **k: {"id": None, "started": "x"})
+    eng = Engine(_sim_cfg())
+    await eng._trace_resume()  # must not raise
+    assert eng._trace_oid is None
+
+    # A switched-off history with no trace.db creates none.
+    monkeypatch.setattr(trace, "TRACE_PATH", tmp_path / "none" / "trace.db")
+    eng = Engine(_sim_cfg())
+    eng.cfg.history.enabled = False
+    await eng._trace_resume()
+    eng.last_prune_date = None
+    eng._maybe_prune()
+    assert not [op for op in eng._trace_buf if op[0] == "prune"]
+    assert not trace.exists()
+
+
+def test_an_event_log_that_cannot_be_upgraded_keeps_working(tmp_path, monkeypatch):
+    """A failed ALTER TABLE must neither stop the start nor silence the log."""
+    import sqlite3
+    from app import db
+    from app.events import EV
+
+    path = tmp_path / "events.db"
+    with sqlite3.connect(path) as conn:  # the 4.4.0 layout
+        conn.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                     "ts TEXT NOT NULL, severity TEXT NOT NULL, event TEXT NOT NULL, "
+                     "detail TEXT)")
+    real_connect = db._connect
+
+    class _NoAlter:
+        def __init__(self, conn):
+            self._c = conn
+
+        def execute(self, sql, *a):
+            if sql.lstrip().upper().startswith("ALTER"):
+                raise sqlite3.OperationalError("attempt to write a readonly database")
+            return self._c.execute(sql, *a)
+
+        def __getattr__(self, name):
+            return getattr(self._c, name)
+
+        def __enter__(self):
+            self._c.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._c.__exit__(*exc)
+
+    monkeypatch.setattr(db, "_connect", lambda p=path: _NoAlter(real_connect(p)))
+    monkeypatch.setattr(db, "_MIGRATED", set())
+    monkeypatch.setattr(db, "_MIGRATE_FAILED", set())
+
+    db.init_db(path)  # does not raise
+    db.log_event(EV.UPS_ON_BATTERY("Power outage - UPS-A on battery", ups="a"),
+                 "b", db.WARNING, path)
+    rows = db.recent_events(10, path)
+    assert rows[0]["event"] == "Power outage - UPS-A on battery"
+    assert rows[0]["code"] is None and rows[0]["params"] == {}
+
+
+def test_quorum_after_counts_a_disconnected_qdevice_among_the_expected_votes():
+    """Corosync expects the QDevice votes whether it is connected or not; on an odd node
+    count Proxmox gives it N-1 (lms). Left out, a 3-node cluster whose QDevice lost its
+    qnetd read as 2 of 3, quorate - really 2 of 5, and the two would be fenced."""
+    from app.cluster import ClusterInfo, quorum_after
+
+    odd = ClusterInfo(nodes=["a", "b", "c"], qdevice_configured=True)
+    assert not quorum_after(odd, {"a", "b"}).corosync_ok           # 2 of 5
+    assert "casts no vote" in quorum_after(odd, {"a", "b"}).reason
+    assert quorum_after(ClusterInfo(nodes=["a", "b", "c"]), {"a", "b"}).ok  # none set up
+    # Even node count, ffsplit: one vote. Connected, 3 of 4 + 1 = 4 of 5.
+    even = ClusterInfo(nodes=["a", "b", "c", "d"], qdevice_configured=True,
+                       qdevice_connected=True)
+    assert quorum_after(even, {"a", "b", "c"}).ok
+    assert quorum_after(even, {"a", "b"}).ok                        # 2 + 1 of 5
+    even.qdevice_connected = False
+    assert quorum_after(even, {"a", "b", "c"}).ok                   # 3 of 5
+    assert not quorum_after(even, {"a", "b"}).corosync_ok           # 2 of 5
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_qdevice_counts_as_set_up():
+    from app import cluster
+
+    class _Denied:
+        async def get(self, url, **kw):
+            if url == "/cluster/config/join":
+                return _FakeJson(200, {"data": {"nodelist": [{"name": "a"}]}})
+            return _FakeJson(403, {})
+
+    info = cluster.ClusterInfo(nodes=["a", "b", "c"])
+    await cluster._read_votes(_Denied(), info)
+    assert info.qdevice_configured and not info.qdevice_connected
+    assert not cluster.quorum_after(info, {"a", "b"}).corosync_ok
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_qdevice_read_costs_only_its_own_budget(monkeypatch):
+    import asyncio
+    import time
+    from app import cluster
+
+    monkeypatch.setattr(cluster, "VOTES_BUDGET_S", 0.2)
+
+    class _Hang:
+        async def get(self, url, **kw):
+            if url == "/cluster/config/qdevice":
+                await asyncio.sleep(30)
+            return _FakeJson(200, {"data": {"nodelist": [{"name": "a", "quorum_votes": 1}]}})
+
+    info = cluster.ClusterInfo(nodes=["a", "b"])
+    t0 = time.monotonic()
+    await cluster._read_votes_bounded(_Hang(), info)
+    assert time.monotonic() - t0 < 1.0
+    assert info.node_votes == {"a": 1} and info.qdevice_configured
+
+
+@pytest.mark.asyncio
+async def test_clusters_without_sites_are_never_asked_for_their_votes(monkeypatch):
+    srv = _srv4()
+    eng = _split_feed_engine(monkeypatch, srv)
+    _notify_recorder(eng)
+    assert not eng._wants_votes()
+    await eng._check_clusters()
+    asked = {u for _, u in srv.calls}
+    assert "/cluster/config/join" not in asked and "/cluster/config/qdevice" not in asked
+
+    site = _site_srv()
+    eng = _site_engine(monkeypatch, site)
+    _notify_recorder(eng)
+    assert eng._wants_votes()
+    await eng._check_clusters()
+    assert "/cluster/config/join" in {u for _, u in site.calls}
+
+
+@pytest.mark.asyncio
+async def test_a_broken_outage_recorder_never_stops_a_shutdown(monkeypatch):
+    """_trace_tick() runs on the first line of every _evaluate()."""
+    cfg = AppConfig(ups=[SnmpConfig(id="a", host="10.0.0.1")],
+                    hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006",
+                                         token_id="u@pve!t", token_secret="s")])
+    eng = Engine(cfg)
+    _notify_recorder(eng)
+    fired = _fire_recorder(eng)
+
+    def boom(*a, **k):
+        raise RuntimeError("trace broken")
+
+    monkeypatch.setattr(eng, "_trace_kick", boom)
+    monkeypatch.setattr(eng, "_trace_state", boom)
+    eng.ups_rt["a"].state = UpsState(reachable=True, power_source="battery",
+                                     battery_status="low")
+    await eng._evaluate()
+    assert [n for n, _ in fired] == ["pve01"]
+
+
+@pytest.mark.asyncio
+async def test_no_outage_is_recorded_while_the_history_is_off():
+    cfg = AppConfig(ups=[SnmpConfig(id="a", host="10.0.0.1")],
+                    hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006",
+                                         token_id="u@pve!t", token_secret="s")])
+    cfg.history.enabled = False
+    eng = Engine(cfg)
+    _notify_recorder(eng)
+    _fire_recorder(eng)
+    eng.ups_rt["a"].state = UpsState(reachable=True, power_source="battery")
+    await eng._evaluate()
+    assert eng._trace_oid is None and not [op for op in eng._trace_buf if op[0] == "open"]
+
+    cfg.history.enabled = True
+    await eng._evaluate()
+    assert eng._trace_oid is not None
+
+
+def test_the_shutdown_budget_counts_the_trace_flush_before_the_own_stage():
+    from app.engine import TRACE_FLUSH_S, shutdown_budget
+
+    cfg = AppConfig(hosts=[PveHostConfig(name="pve01", api_url="https://pve01:8006",
+                                         token_id="u@pve!t", token_secret="s")])
+    plain = shutdown_budget(cfg).host_s
+    cfg.hosts[0].this_host = True
+    assert shutdown_budget(cfg).host_s == plain + int(TRACE_FLUSH_S + 0.999)

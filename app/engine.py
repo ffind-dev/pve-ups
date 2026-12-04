@@ -25,13 +25,14 @@ import json
 import logging
 import os
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple, Optional
 
-from itertools import groupby
 
-from . import __version__, cluster, db, history, notify, targets
+from . import __version__, cluster, db, decide, history, localtime, notify, targets, trace
+from .events import EV, EventSubject, code_of, params_of
 from .config import AppConfig, HostConfig, PveHostConfig, Thresholds, UpsBase
 from .sources import poll
 from .ups import UpsState
@@ -71,8 +72,29 @@ STATE_RESTORE_MAX_AGE_H = 24  # discard persisted timers older than this
 MAX_SHUTDOWN_ATTEMPTS = 3
 
 
+# The simulation (#58) runs a second, sandboxed Engine in the same process. It gets its
+# own clock and a silenced log through these two context variables — set only inside the
+# simulation's task, so the real engine's loop (another task, another context) never sees
+# them. A module-level switch would have leaked into the real engine the moment both ran.
+_CLOCK: "contextvars.ContextVar[Optional[callable]]" = contextvars.ContextVar(
+    "pve_usv_clock", default=None
+)
+_SANDBOX: contextvars.ContextVar[bool] = contextvars.ContextVar("pve_usv_sandbox", default=False)
+
+
+class _SandboxLogFilter(logging.Filter):
+    """Drop the engine's log records while a simulation runs in this context."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _SANDBOX.get()
+
+
+log.addFilter(_SandboxLogFilter())
+
+
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    clock = _CLOCK.get()
+    return clock() if clock is not None else datetime.now(timezone.utc)
 
 
 def _local_now() -> datetime:
@@ -82,6 +104,9 @@ def _local_now() -> datetime:
     the container's timezone; durations and timestamps stay UTC (_now()). Also the single
     seam the schedule tests patch.
     """
+    clock = _CLOCK.get()
+    if clock is not None:
+        return clock().astimezone().replace(tzinfo=None)
     return datetime.now()
 
 
@@ -171,18 +196,8 @@ class GuestPlan:
         return self.requested and not self.block
 
 
-@dataclass
-class FailoverDecision:
-    """What site failover decided for one cluster on one poll (Engine._failover_decision).
-
-    ``partial`` True: a complete site stays up, so only the due nodes go down and HA moves
-    the guests. False: no complete site would remain, so the cluster is prepared and goes
-    down as a whole — the path every cluster without sites always takes.
-    """
-
-    partial: bool
-    intact: list[str] = field(default_factory=list)   # sites that stay up complete
-    reason: str = ""                                   # why not partial, for the event log
+# FailoverDecision lives in app/decide.py with the decision itself; re-exported here.
+FailoverDecision = decide.FailoverDecision
 
 
 # How many events can be emitted one after another between a trigger firing and the last
@@ -204,6 +219,22 @@ NOTIFY_EVENTS_ON_PATH = 6
 # memory while the writer thread is stuck on a disk that does not answer.
 HISTORY_INTERVAL_S = 60
 HISTORY_BUFFER_MAX = 20000
+
+# Outage replay (#59): records waiting for the writer at most (the oldest go first, the
+# opening record is kept), and the one bounded wait before the appliance's own stage.
+TRACE_BUFFER_MAX = 2000
+TRACE_FLUSH_S = 1.0
+
+# The history and the outage trace write on threads of their own, never on asyncio's
+# default pool: that pool also resolves the host names of every shutdown request and SNMP
+# agent (loop.getaddrinfo), and a hanging disk would hold its threads for good. Two
+# workers, so the two files (one writer each, see _history_kick/_trace_kick) never queue
+# behind one another on a healthy disk.
+_DISK_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pve-usv-disk")
+
+
+async def _on_disk(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(_DISK_EXECUTOR, fn, *args)
 
 
 def shutdown_budget(cfg: AppConfig) -> ShutdownBudget:
@@ -271,7 +302,10 @@ def shutdown_budget(cfg: AppConfig) -> ShutdownBudget:
         # timeout PLUS targets.DEADLINE_GRACE_S — the backstop for everything httpx does
         # not bound — and it pays that per stage, not once. Left out, the figure was
         # short by five seconds a stage, and this number exists to be sized against.
-        host_s=int(th.host_shutdown_timeout_s + targets.DEADLINE_GRACE_S) * stages,
+        host_s=int(th.host_shutdown_timeout_s + targets.DEADLINE_GRACE_S) * stages
+        # Plus the bounded flush of the outage recording right before the appliance's
+        # own stage (#59): one second, but a second of battery all the same.
+        + (int(TRACE_FLUSH_S + 0.999) if any(h.this_host for h in enabled) else 0),
         cluster_s=(
             int(th.cluster_prep_timeout_s)
             + (int(th.cluster_guest_shutdown_timeout_s) if guests else 0)
@@ -364,11 +398,71 @@ class _UpsRuntime:
     trigger_reason: Optional[str] = None
 
 
+
+class EngineIO:
+    """Everything the engine does to the world outside this process, in one place.
+
+    The real engine uses this class as it is: each method hands over to the module that
+    does the work, looked up at call time (so a test that patches ``targets.shutdown``
+    still reaches it). The simulation (#58) hands its sandboxed Engine a subclass whose
+    methods touch nothing — which is what lets it run the real decision code, unchanged,
+    without a single request leaving the appliance. Engine methods must not call these
+    modules directly; test_engine_reaches_the_outside_world_only_through_its_io checks that.
+    """
+
+    async def shutdown(self, host, **kw):
+        return await targets.shutdown(host, **kw)
+
+    async def test_connection(self, host, **kw):
+        return await targets.test_connection(host, **kw)
+
+    async def verify_node(self, host, **kw):
+        return await targets.verify_node(host, **kw)
+
+    async def inspect(self, host, *args, **kw):
+        return await cluster.inspect(host, *args, **kw)
+
+    async def prepare(self, host, **kw):
+        return await cluster.prepare(host, **kw)
+
+    async def restore(self, host, **kw):
+        return await cluster.restore(host, **kw)
+
+    async def online_nodes(self, host, **kw):
+        return await cluster.online_nodes(host, **kw)
+
+    async def notify(self, *args, **kw):
+        return await notify.notify(*args, **kw)
+
+    def log_event(self, *args, **kw):
+        return db.log_event(*args, **kw)
+
+    def prune(self) -> None:
+        db.prune()
+
 class Engine:
-    def __init__(self, cfg: AppConfig):
+    def __init__(self, cfg: AppConfig, io: Optional[EngineIO] = None, sandbox: bool = False):
         self.cfg = cfg
+        self.io = io or EngineIO()
+        # A simulation's copy (#58): no state file read or written, no history, no trace on
+        # disk, no event log, no notification — only the in-memory trace it is read from.
+        self.sandbox = sandbox
         self.started_at = _now()
         self.state = ONLINE
+        # First, because every event goes through _trace_event() — including the ones
+        # _restore_state() writes below. Declared after it, the restore of a running
+        # on-battery timer died on the missing attribute and the countdown was lost.
+        # Outage replay (#59): the outage being recorded (None between outages), what was
+        # recorded last per UPS/host/cluster, and the writer, built like the history's.
+        self._trace_oid: Optional[int] = None
+        self._trace_buf: list[tuple] = []
+        self._trace_task: Optional[asyncio.Task] = None
+        self._trace_last: dict[str, dict] = {}
+        self._trace_stage = 0            # stage counter of the outage, for the replay
+        self._trace_current_stage: Optional[int] = None
+        self._trace_resumed = False
+        self._trace_failing = False
+        self._trace_marked = False       # the outage has been flagged as "shut down"
 
         # Per-UPS runtime, keyed by the UPS id.
         self.ups_rt: dict[str, _UpsRuntime] = {}
@@ -388,7 +482,8 @@ class Engine:
         # Re-arm battery timers + latched triggers from the state file (None = nothing
         # written yet, so the first _evaluate always persists and clears a stale file).
         self._persisted_state: Optional[dict] = None
-        self._restore_state()
+        if not self.sandbox:
+            self._restore_state()
 
         # Aggregate shutdown bookkeeping (any host fired this episode).
         self.shutdown_triggered = False
@@ -488,6 +583,7 @@ class Engine:
         self._history_prune_due = False
         self._history_failing = False
 
+
         self._task: Optional[asyncio.Task] = None
         self._stop = asyncio.Event()
 
@@ -573,7 +669,7 @@ class Engine:
                 if not isinstance(reason, str):
                     reason = ""
                 self._log_quiet(
-                    "On-battery timer restored",
+                    EV.BATTERY_TIMER_RESTORED("On-battery timer restored", ups=uid),
                     f"UPS {uid}: on battery since {ts} (from state file after restart). "
                     + (
                         f"The latched trigger ({reason}) is re-armed"
@@ -620,6 +716,8 @@ class Engine:
 
     def _persist_state(self) -> None:
         """Best-effort: write the per-UPS battery timers + latched triggers on change."""
+        if self.sandbox:
+            return
         current = {
             "on_battery_since": {
                 uid: rt.on_battery_since.isoformat()
@@ -732,6 +830,10 @@ class Engine:
         # would inherit. Cleared here, where the new configuration arrives.
         self._sync_host_states()
         notify.forget_deliveries({h.id for h in cfg.notifications.webhooks})
+        notify.forget_mail_deliveries({m.id for m in cfg.notifications.email})
+        # Queued mails follow the saved settings: a deleted target gets nothing more, and
+        # a corrected password is the one the next retry uses.
+        notify.sync_mail_targets(cfg.notifications.email)
 
     def _release_shutdown_latches(self) -> None:
         """Un-latch the shutdown episode: the appliance is ready for the next outage.
@@ -795,6 +897,7 @@ class Engine:
     # -- main loop -----------------------------------------------------------
     async def _loop(self) -> None:
         log.info("Engine started (dry_run=%s)", self.cfg.dry_run)
+        await self._trace_resume()
         while not self._stop.is_set():
             try:
                 self._sync_runtimes()
@@ -854,6 +957,9 @@ class Engine:
     async def _evaluate(self) -> None:
         self._sync_runtimes()
         self._sync_host_states()
+        # Outage replay (#59): the UPS states as polled, before this iteration's events,
+        # so the replay shows "on battery" at the moment the event says it.
+        self._trace_tick()
 
         # Phase A: evaluate every UPS independently.
         for u in self.cfg.ups:
@@ -870,6 +976,7 @@ class Engine:
 
         self._recompute_state()
         self._persist_state()
+        self._trace_tick()
 
     async def _evaluate_ups(self, u: UpsBase, rt: _UpsRuntime) -> None:
         """Per-UPS state machine: connectivity logging, fail-safe alarm, battery timer,
@@ -886,7 +993,9 @@ class Engine:
         # every transition, so diagnostics stay complete either way.
         if rt.last_reachable is not None and st.reachable != rt.last_reachable:
             if st.reachable:
-                subject = f"{name}: network connection restored"
+                subject = EV.UPS_CONNECTION_RESTORED(
+                    f"{name}: network connection restored", ups=u.id
+                )
                 body = "The UPS is answering again."
                 if rt.loss_notified:
                     await self._emit(subject, body, db.INFO)
@@ -894,7 +1003,7 @@ class Engine:
                     self._log_quiet(subject, body, db.INFO)
             else:
                 self._log_quiet(
-                    f"{name}: network connection lost",
+                    EV.UPS_CONNECTION_LOST(f"{name}: network connection lost", ups=u.id),
                     f"No response from the UPS ({st.error or 'timeout'}).",
                     db.WARNING,
                 )
@@ -943,7 +1052,9 @@ class Engine:
                 rt.loss_notified = True
                 if rt.triggered:
                     await self._emit(
-                        f"{name} unreachable — trigger stays latched",
+                        EV.UPS_UNREACHABLE_LATCHED(
+                            f"{name} unreachable — trigger stays latched", ups=u.id
+                        ),
                         f"No response for {rt.unreachable_count} polls "
                         f"({st.error or 'timeout'}). The already fired trigger persists: "
                         f"{rt.trigger_reason}.",
@@ -958,7 +1069,9 @@ class Engine:
                     # and re-arms in full the moment the device speaks.
                     elapsed = self._ups_elapsed_on_battery(rt)
                     await self._emit(
-                        f"{name} unreachable — restored countdown is on hold",
+                        EV.UPS_UNREACHABLE_COUNTDOWN_HOLD(
+                            f"{name} unreachable — restored countdown is on hold", ups=u.id
+                        ),
                         f"No response for {rt.unreachable_count} polls "
                         f"({st.error or 'timeout'}). A previous run left an on-battery "
                         f"timer behind"
@@ -972,7 +1085,9 @@ class Engine:
                 elif shutdown_pending_blind:
                     remaining = self._ups_countdown_remaining_s(u, rt)
                     await self._emit(
-                        f"{name} unreachable — on-battery countdown continues",
+                        EV.UPS_UNREACHABLE_COUNTDOWN_CONTINUES(
+                            f"{name} unreachable — on-battery countdown continues", ups=u.id
+                        ),
                         f"No response for {rt.unreachable_count} polls "
                         f"({st.error or 'timeout'}). The on-battery countdown keeps running "
                         f"on the local clock — shutdown when it expires"
@@ -992,7 +1107,9 @@ class Engine:
                     and not self.cfg.incomplete_ups(u)
                 ):
                     await self._emit(
-                        f"{name} unreachable — shutdown on prolonged loss",
+                        EV.UPS_UNREACHABLE_PROLONGED(
+                            f"{name} unreachable — shutdown on prolonged loss", ups=u.id
+                        ),
                         f"No response for {rt.unreachable_count} polls "
                         f"({st.error or 'timeout'}). No power outage confirmed, but if the "
                         f"communication loss persists, a shutdown will be triggered after "
@@ -1010,7 +1127,7 @@ class Engine:
                     # nor OB, reaches it too — "which objects it implements" would be an
                     # answer to a question a NUT user never asked.
                     await self._emit(
-                        f"{name} answers, but cannot be read",
+                        EV.UPS_UNREADABLE(f"{name} answers, but cannot be read", ups=u.id),
                         f"{rt.unreachable_count} polls in a row were answered without a "
                         f"usable reading ({st.error or 'no usable reading'}). The device is "
                         f"treated as unreachable — an alarm, and NO shutdown, not even "
@@ -1021,7 +1138,7 @@ class Engine:
                     )
                 else:
                     await self._emit(
-                        f"{name} unreachable",
+                        EV.UPS_UNREACHABLE(f"{name} unreachable", ups=u.id),
                         f"No response for {rt.unreachable_count} polls "
                         f"({st.error or 'timeout'}). NO shutdown will be triggered.",
                         db.WARNING,
@@ -1057,7 +1174,7 @@ class Engine:
         if not st.on_battery:
             if rt.on_battery_since is not None or rt.triggered:
                 await self._emit(
-                    f"{name}: mains power restored",
+                    EV.UPS_MAINS_RESTORED(f"{name}: mains power restored", ups=u.id),
                     "UPS is back on mains power.",
                     db.INFO,
                 )
@@ -1070,7 +1187,7 @@ class Engine:
         if rt.on_battery_since is None:
             rt.on_battery_since = _now()
             await self._emit(
-                f"Power outage — {name} on battery",
+                EV.UPS_ON_BATTERY(f"Power outage — {name} on battery", ups=u.id),
                 f"Runtime remaining ~{st.runtime_remaining_min} min, "
                 f"charge {st.battery_charge_pct}%.",
                 db.WARNING,
@@ -1153,7 +1270,9 @@ class Engine:
                     # runs because nothing is latched any more.
                     self._clear_host_shutdown_state(host.key)
                     await self._emit(
-                        f"Host {host.name}: shutdown aborted",
+                        EV.HOST_SHUTDOWN_ABORTED(
+                            f"Host {host.name}: shutdown aborted", host=host.key
+                        ),
                         # Two wordings, because "no longer needed" is false for a machine
                         # that is still running only because every attempt to shut it down
                         # failed. Reading that as a clean withdrawal is how an unfinished
@@ -1197,8 +1316,16 @@ class Engine:
         # ``eligible`` is already sorted by (this_host, order, name), so the groups are
         # contiguous; targets.shutdown() carries a hard deadline, so no stage can outlast it.
         failed_earlier: list[tuple[HostConfig, str]] = []
-        for stage_key, group in groupby(eligible, key=lambda hr: (hr[0].this_host, hr[0].order)):
-            staged = list(group)
+        for staged in decide.stages(eligible, lambda hr: hr[0]):
+            stage_key = decide.stage_key(staged[0][0])
+            self._trace_stage += 1
+            self._trace_current_stage = self._trace_stage
+            if stage_key[0]:
+                # Nothing after this stage is ever written: the appliance loses power with
+                # its own host. One bounded flush, so the replay keeps the outage up to
+                # here — and never more than a second of battery for it (#59).
+                self._trace_tick()
+                await self._trace_flush(TRACE_FLUSH_S)
             # Last chance before the appliance powers itself off. Every stage but this one
             # is followed by another poll in eight seconds, which is where the retry
             # normally happens — but nothing follows ``this_host``: we lose power. So a
@@ -1364,7 +1491,7 @@ class Engine:
         self._release_shutdown_latches()
         self._recompute_state()
         await self._emit(
-            "Appliance re-armed",
+            EV.APPLIANCE_REARMED("Appliance re-armed"),
             f"Mains have been back on every UPS for {minutes} min. The shutdown latches "
             f"are released, so a new outage is handled from scratch."
             + (
@@ -1411,23 +1538,18 @@ class Engine:
         ``any``: at least one feed has triggered.
         Empty ``ups_ids`` falls back to "all configured UPS".
         """
-        feed_ids = self.cfg.feed_ids_for(host)
-        rts = [(uid, self.ups_rt[uid]) for uid in feed_ids if uid in self.ups_rt]
-        if not rts:
-            return None
-        fired = [(uid, rt) for uid, rt in rts if rt.triggered]
-        if host.ups_policy == "any":
-            ready = len(fired) >= 1
-        else:  # "all"
-            ready = len(fired) == len(rts)
-        if not ready:
-            return None
-
         def _label(uid: str) -> str:
             u = self.cfg.ups_by_id(uid)
             return u.label if u else uid
 
-        return "; ".join(f"{_label(uid)}: {rt.trigger_reason}" for uid, rt in fired)
+        # The rule itself is decide.host_trigger(), shared with the simulation (#58).
+        return decide.host_trigger(
+            host.ups_policy,
+            self.cfg.feed_ids_for(host),
+            self.ups_rt.keys(),
+            {uid: f"{rt.trigger_reason}" for uid, rt in self.ups_rt.items() if rt.triggered},
+            _label,
+        )
 
     def _ups_elapsed_on_battery(self, rt: _UpsRuntime) -> Optional[int]:
         """How long this UPS has been on battery, in seconds — our own clock, or nothing.
@@ -1490,7 +1612,9 @@ class Engine:
         if raw:
             parts.append(f"Readings: {raw}")
         self._log_quiet(
-            f"{u.label} armed the shutdown trigger", " ".join(parts), db.WARNING
+            EV.UPS_TRIGGER_ARMED(f"{u.label} armed the shutdown trigger", ups=u.id),
+            " ".join(parts),
+            db.WARNING,
         )
 
     def _ups_trigger_reason(self, u: UpsBase, rt: _UpsRuntime) -> Optional[str]:
@@ -1677,7 +1801,7 @@ class Engine:
         if extra:
             msg += " " + extra
         msg += " NOTHING was shut down."
-        await self._emit("Test shutdown executed", msg, db.WARNING)
+        await self._emit(EV.TEST_SHUTDOWN("Test shutdown executed"), msg, db.WARNING)
         return msg
 
     def _cluster_preview(self) -> str:
@@ -1750,12 +1874,30 @@ class Engine:
                 f"({'; '.join(conflicts)}) - the cluster is handled as if it had none."
             )
         sites = self._sites(members)
-        parts = [
-            f"site {s} fails alone -> {', '.join(h.name for h in hs)} go down, HA moves "
-            f"their guests, nothing is prepared"
-            for s, hs in sites.items()
-        ]
-        parts.append("no complete site left -> the steps above, then every node")
+        info = self.cluster_states.get(name)
+        all_nodes = set(info.nodes) if info is not None else set()
+        parts = []
+        for s, hs in sites.items():
+            outlook = (
+                cluster.quorum_after(info, all_nodes - {h.name for h in hs})
+                if info is not None and info.nodes else None
+            )
+            if outlook is not None and not outlook.ok:
+                # Same arithmetic as the decision (#57): the rest would not stay quorate,
+                # so this site's failure is a full shutdown, not a partial one.
+                parts.append(
+                    f"site {s} fails alone -> the rest would lose {outlook.reason}, so "
+                    f"the steps above, then every node"
+                )
+            else:
+                parts.append(
+                    f"site {s} fails alone -> {', '.join(h.name for h in hs)} go down, HA "
+                    f"moves their guests, nothing is prepared"
+                )
+        parts.append(
+            "no complete site left, or the nodes still up would lose quorum -> the steps "
+            "above, then every node"
+        )
         unsited = [h.name for h in members if not h.cluster_site]
         return (
             f"Cluster {name}, site failover: " + "; ".join(parts) + "."
@@ -1775,8 +1917,15 @@ class Engine:
         self.last_prune_date = today
         # The history's own prune rides along with the next write (see _history_kick).
         self._history_prune_due = True
+        # The outage replay keeps as long as the history does (#59). Only where there is
+        # something to keep: a switched-off history gets no trace.db created by its prune.
         try:
-            db.prune()
+            if not self.sandbox and (self.cfg.history.enabled or trace.exists()):
+                self._trace_buf.append(("prune", self.cfg.history.retention_days))
+        except Exception as exc:  # noqa: BLE001 - housekeeping must never affect the loop
+            log.debug("Trace prune not queued: %s", exc)
+        try:
+            self.io.prune()
         except Exception as exc:  # noqa: BLE001 - housekeeping must never affect the loop
             log.warning("Event log prune failed: %s", exc)
 
@@ -1822,6 +1971,7 @@ class Engine:
                     st.battery_charge_pct if st.reachable else None,
                     st.load_pct if st.reachable else None,
                     st.power_w if st.reachable else None,
+                    st.input_voltage if st.reachable else None,
                 ))
         else:
             # Off: nothing is recorded, and switching it back on starts afresh rather than
@@ -1850,7 +2000,7 @@ class Engine:
 
     async def _history_write(self, rows: list[tuple], prune_days: Optional[int]) -> None:
         try:
-            await asyncio.to_thread(history.write, rows, prune_days)
+            await _on_disk(history.write, rows, prune_days)
         except Exception as exc:  # noqa: BLE001 - a broken history must not spam the log
             if not self._history_failing:
                 log.warning("Writing the history failed (rows are dropped): %s", exc)
@@ -1894,7 +2044,9 @@ class Engine:
                 # Emitted, not quiet: this is the state a previous outage left behind, and
                 # nobody is watching the dashboard at the moment the appliance boots.
                 await self._emit(
-                    f"Cluster {name}: still prepared for shutdown",
+                    EV.CLUSTER_STILL_PREPARED(
+                        f"Cluster {name}: still prepared for shutdown", cluster=name
+                    ),
                     "Left over from an earlier outage: "
                     + (
                         f"Ceph flags {', '.join(info.ceph_flags_set)}"
@@ -1948,7 +2100,7 @@ class Engine:
         # verdict over a fault that was not theirs.
         try:
             verdicts = await asyncio.gather(
-                *(targets.verify_node(h) for h in hosts), return_exceptions=True
+                *(self.io.verify_node(h) for h in hosts), return_exceptions=True
             )
         except Exception as exc:  # noqa: BLE001 - never break the loop over a health read
             log.warning("Node name startup check failed: %s", exc)
@@ -1970,7 +2122,9 @@ class Engine:
             # a label. Wrong either way, and worth saying either way.
             load_bearing = not self.cfg.api_url_is_unique(host)
             await self._emit(
-                f"Host {host.name}: node name does not match this API",
+                EV.HOST_NODE_NAME_MISMATCH(
+                    f"Host {host.name}: node name does not match this API", host=host.key
+                ),
                 verdict.detail
                 + (
                     " This entry shares its API URL with another one, so the name is what "
@@ -2071,7 +2225,7 @@ class Engine:
                 continue
             self._value_corrections_warned.add(line)
             await self._hint(
-                "Setting out of range — corrected",
+                EV.SETTING_CORRECTED("Setting out of range — corrected"),
                 f"{line}. Check it under Settings; the appliance is running with the "
                 f"value named here, not with the one that was stored.",
                 db.WARNING,
@@ -2126,7 +2280,11 @@ class Engine:
         if body in self._reserve_warned:
             return
         self._reserve_warned.add(body)
-        await self._emit("Battery reserve is shorter than the shutdown", body, db.WARNING)
+        await self._emit(
+            EV.BATTERY_RESERVE_SHORT("Battery reserve is shorter than the shutdown"),
+            body,
+            db.WARNING,
+        )
 
     async def _warn_about_stale_feeds(self) -> None:
         """Name hosts pointing at UPS devices that are not configured any more.
@@ -2162,7 +2320,7 @@ class Engine:
                     "be shut down. Re-assign it under Settings -> Hosts."
                 )
             await self._emit(
-                f"Host {host.name}: unknown UPS assignment",
+                EV.HOST_UNKNOWN_UPS(f"Host {host.name}: unknown UPS assignment", host=host.key),
                 f"Assigned to {', '.join(stale)}, which no longer exists. {tail}",
                 db.CRITICAL,
             )
@@ -2207,7 +2365,7 @@ class Engine:
                 )
                 sev = db.CRITICAL
             await self._emit(
-                f"{kind} {label}: incomplete configuration",
+                EV.CONFIG_INCOMPLETE(f"{kind} {label}: incomplete configuration", entry=label),
                 f"Stored with {missing}. {tail}",
                 sev,
             )
@@ -2231,7 +2389,7 @@ class Engine:
                 if h.enabled and h.api_url.strip().rstrip("/").lower() == url
             ]
             await self._hint(
-                "Several hosts share one API URL",
+                EV.HOSTS_SHARE_API_URL("Several hosts share one API URL"),
                 f"{url} is configured for {', '.join(names)}. Every node needs its own "
                 f"API URL — one that is already powered off cannot forward the shutdown "
                 f"for the others. Until this is fixed, those entries are addressed by "
@@ -2255,7 +2413,7 @@ class Engine:
         # is written, and the exception travels up into _loop()'s catch-all, which costs
         # this iteration its housekeeping too.
         results = await asyncio.gather(
-            *(targets.test_connection(h) for h in hosts), return_exceptions=True
+            *(self.io.test_connection(h) for h in hosts), return_exceptions=True
         )
         results = [
             r
@@ -2310,13 +2468,21 @@ class Engine:
             )
             if host_ok:
                 if log_ok:
-                    self._log_quiet(f"Self-test {host.name}: ok", result.message, db.INFO)
+                    self._log_quiet(
+                        EV.SELFTEST_HOST_OK(f"Self-test {host.name}: ok", host=host.key),
+                        result.message,
+                        db.INFO,
+                    )
                 else:
                     log.info("Self-test %s: ok — %s", host.name, result.message)
             else:
                 ok_all = False
                 sev = db.WARNING if result.ok else db.CRITICAL
-                await self._emit(f"Self-test {host.name}: FAILED", result.message, sev)
+                await self._emit(
+                    EV.SELFTEST_HOST_FAILED(f"Self-test {host.name}: FAILED", host=host.key),
+                    result.message,
+                    sev,
+                )
         if ok_all:
             self.last_selftest_ok_logged = today
         self.last_selftest_ok = ok_all
@@ -2330,7 +2496,7 @@ class Engine:
         # switch off the one line that says the appliance will not actually do anything.
         if self.cfg.dry_run and self.cfg.configured and log_daily:
             self._log_quiet(
-                "Dry-run is on — nothing will be shut down",
+                EV.DRY_RUN_ON("Dry-run is on — nothing will be shut down"),
                 "The credential check above says the shutdown targets are ready, but the "
                 "master safety switch is still set: the engine only logs what it would do. "
                 "Switch dry-run off under Settings once the configuration is tested.",
@@ -2415,7 +2581,10 @@ class Engine:
                         # HA still armed and no Ceph flags, and the log said nothing.
                         self.cluster_inspect_failed.add(host.key)
                         await self._emit(
-                            f"Cluster of {host.name}: not reachable for preparation",
+                            EV.CLUSTER_UNREACHABLE_FOR_PREP(
+                                f"Cluster of {host.name}: not reachable for preparation",
+                                host=host.key,
+                            ),
                             "The cluster could not be inspected, so HA was not disarmed "
                             "and no Ceph flags were set. "
                             + (
@@ -2436,7 +2605,9 @@ class Engine:
                         # and nothing else in the product would ever mention it.
                         self.cluster_standalone.add(host.key)
                         self._log_quiet(
-                            f"{host.name}: cluster preparation does not apply",
+                            EV.CLUSTER_PREP_NOT_APPLICABLE(
+                                f"{host.name}: cluster preparation does not apply", host=host.key
+                            ),
                             "This host is marked as a cluster member, but its API "
                             "reports a standalone node — no cluster record, so there is "
                             "no HA manager to disarm and no Ceph flags to set. It is "
@@ -2466,7 +2637,7 @@ class Engine:
             # latch, no preparation, no unit additions — the due nodes simply go down and
             # HA moves the guests, and a later full outage still finds the latch unset.
             decision = await self._failover_decision(
-                name, self._cluster_members(info, name), eligible
+                name, self._cluster_members(info, name), eligible, info
             )
             if decision is not None and decision.partial:
                 partial_now.add(name)
@@ -2481,9 +2652,18 @@ class Engine:
             self.cluster_prepared[name] = True  # latch first: never prepare twice
             if decision is not None:
                 self.cluster_episode_mode[name] = "full"
+                full_ev = (
+                    EV.SITE_FULL_QUORUM_LOST if decision.quorum_lost
+                    else EV.SITE_FULL_NO_COMPLETE_SITE
+                )
                 await self._emit(
-                    f"{'DRY-RUN: ' if self.cfg.dry_run else ''}Cluster {name}: no complete "
-                    f"site left - full shutdown",
+                    full_ev(
+                        f"{'DRY-RUN: ' if self.cfg.dry_run else ''}Cluster {name}: "
+                        + ("the rest would lose quorum" if decision.quorum_lost
+                           else "no complete site left")
+                        + " - full shutdown",
+                        cluster=name,
+                    ),
                     f"Site failover: {decision.reason}. The cluster is therefore prepared "
                     f"and every node of it is shut down.",
                     db.WARNING,
@@ -2530,7 +2710,9 @@ class Engine:
 
             if self.cfg.dry_run:
                 await self._emit(
-                    f"DRY-RUN: cluster {name} would be prepared",
+                    EV.CLUSTER_PREP_DRY_RUN(
+                        f"DRY-RUN: cluster {name} would be prepared", cluster=name
+                    ),
                     f"HA disarm: "
                     f"{_prep_intent(sw.disarm, want_disarm, 'needs PVE 9.2+')}; "
                     f"guest shutdown: {_guest_clause()}"
@@ -2557,7 +2739,9 @@ class Engine:
                 # not have. Saying it once per outage beats a CRITICAL that reads as if
                 # the shutdown went wrong.
                 self._log_quiet(
-                    f"Cluster {name}: nothing to prepare",
+                    EV.CLUSTER_NOTHING_TO_PREPARE(
+                        f"Cluster {name}: nothing to prepare", cluster=name
+                    ),
                     f"HA disarm: "
                     f"{_prep_intent(sw.disarm, False, 'needs PVE 9.2+')}; "
                     f"guest shutdown: {_guest_clause()}; "
@@ -2585,7 +2769,7 @@ class Engine:
                 th.cluster_guest_shutdown_timeout_s if want_guests else 0
             )
             await self._emit(
-                f"Cluster {name}: preparing for shutdown",
+                EV.CLUSTER_PREPARING(f"Cluster {name}: preparing for shutdown", cluster=name),
                 f"HA disarm: "
                 f"{_prep_intent(sw.disarm, want_disarm, 'needs PVE 9.2+')}; "
                 f"guest shutdown: {_guest_clause()}"
@@ -2612,7 +2796,8 @@ class Engine:
             if plan.requested and guest_block:
                 await self._report_guest_skip(name, plan, want_ceph)
 
-            result = await cluster.prepare(
+            prep_at = asyncio.get_running_loop().time()
+            result = await self.io.prepare(
                 host,
                 want_ceph=want_ceph,
                 want_disarm=want_disarm,
@@ -2631,13 +2816,17 @@ class Engine:
             self.cluster_prep_failed[name] = not result.ok
             self.cluster_prep_steps[name] = list(result.steps)
             await self._emit(
-                f"Cluster {name}: preparation {'done' if result.ok else 'FAILED'}",
+                (EV.CLUSTER_PREPARED if result.ok else EV.CLUSTER_PREP_FAILED)(
+                    f"Cluster {name}: preparation {'done' if result.ok else 'FAILED'}",
+                    cluster=name,
+                    duration_s=round(asyncio.get_running_loop().time() - prep_at, 1),
+                ),
                 result.message,
                 db.WARNING if result.ok else db.CRITICAL,
             )
             if not result.ok and th.cluster_abort_on_prep_failure:
                 await self._emit(
-                    f"Cluster {name}: shutdown aborted",
+                    EV.CLUSTER_SHUTDOWN_ABORTED(f"Cluster {name}: shutdown aborted", cluster=name),
                     "The cluster preparation failed and 'abort on failure' is enabled, "
                     "so no node of this cluster will be shut down.",
                     db.CRITICAL,
@@ -2659,7 +2848,9 @@ class Engine:
                 if want_ceph:
                     left.append("the Ceph maintenance flags set")
                 await self._emit(
-                    f"Cluster {name}: only part of the cluster is shut down",
+                    EV.CLUSTER_PARTIAL_SHUTDOWN(
+                        f"Cluster {name}: only part of the cluster is shut down", cluster=name
+                    ),
                     f"{len(due)} of {len(members)} nodes triggered, and 'shut the whole "
                     f"cluster down' is off, so "
                     f"{', '.join(m.name for m in members if m not in due)} keep running — "
@@ -2707,7 +2898,7 @@ class Engine:
         gets here — plan.requested is False then, the step simply does not apply.
         """
         await self._emit(
-            f"Cluster {name}: guest shutdown skipped",
+            EV.CLUSTER_GUEST_STOP_SKIPPED(f"Cluster {name}: guest shutdown skipped", cluster=name),
             {
                 "guest list unreadable": (
                     "The cluster's guest list could not be read (the token needs "
@@ -2810,7 +3001,7 @@ class Engine:
         at the one call site that is on the shutdown path with no other net under it.
         """
         try:
-            return await cluster.inspect(host)
+            return await self.io.inspect(host, want_votes=self._wants_votes())
         except Exception as exc:  # noqa: BLE001 - never break the shutdown over a read
             log.warning("Cluster inspection of %s raised: %s", host.name, exc)
             # Unreachable is the honest reading of an inspection that did not happen, and
@@ -2917,11 +3108,7 @@ class Engine:
     @staticmethod
     def _sites(members: list[PveHostConfig]) -> dict[str, list[PveHostConfig]]:
         """Site label -> the members carrying it. Members without a site are left out."""
-        out: dict[str, list[PveHostConfig]] = {}
-        for m in members:
-            if m.cluster_site:
-                out.setdefault(m.cluster_site, []).append(m)
-        return out
+        return decide.sites_of(members)
 
     def _failover_active(self, members: list[PveHostConfig]) -> bool:
         """Site failover applies to this cluster: two sites, and nothing that rules it out.
@@ -2945,7 +3132,7 @@ class Engine:
         askers = [m for m in members if m.key not in going]
         if not askers:
             return None
-        answers = await asyncio.gather(*(cluster.online_nodes(m) for m in askers))
+        answers = await asyncio.gather(*(self.io.online_nodes(m) for m in askers))
         for answer in answers:
             if answer is not None:
                 return set(answer)
@@ -2954,6 +3141,7 @@ class Engine:
     async def _failover_decision(
         self, name: str, members: list[PveHostConfig],
         eligible: list[tuple[HostConfig, str]],
+        info: Optional[cluster.ClusterInfo] = None,
     ) -> Optional[FailoverDecision]:
         """Partial outage or full shutdown for one cluster; None without site failover.
 
@@ -2965,7 +3153,9 @@ class Engine:
         if not self._failover_active(members):
             return None
         try:
-            return await self._decide_failover(members, eligible)
+            return await self._decide_failover(
+                members, eligible, info if info is not None else self.cluster_states.get(name)
+            )
         except Exception as exc:  # noqa: BLE001 - a failed decision is a full shutdown
             log.exception("Site failover decision for %s failed", name)
             return FailoverDecision(
@@ -2973,7 +3163,8 @@ class Engine:
             )
 
     async def _decide_failover(
-        self, members: list[PveHostConfig], eligible: list[tuple[HostConfig, str]]
+        self, members: list[PveHostConfig], eligible: list[tuple[HostConfig, str]],
+        info: Optional[cluster.ClusterInfo] = None,
     ) -> FailoverDecision:
         """Does at least one site stay up complete, every node online and on mains?
 
@@ -2983,55 +3174,20 @@ class Engine:
         down earlier in this episode is never counted on again before the re-arm, even if
         it answers: "online" alone cannot tell "booted again" from "still shutting down".
         """
-        sites = self._sites(members)
         going = (
             {h.key for h, _ in eligible}
             | {k for k, fired in self.host_fired.items() if fired}
             | set(self.cluster_unit_hosts)
         )
-        # Every site loses a node anyway: no answer about who is online could change the
-        # outcome, and asking would only cost time on battery — and with nobody left to
-        # ask, report "unreachable, or without quorum" when the plain truth is "both rooms".
-        if all(any(h.key in going for h in hosts) for hosts in sites.values()):
-            return FailoverDecision(
-                partial=False,
-                reason="no site would stay up complete (" + "; ".join(
-                    f"site {site}: "
-                    + ", ".join(f"{h.name} going down" for h in hosts if h.key in going)
-                    for site, hosts in sites.items()
-                ) + ")",
-            )
-        online = await self._online_nodes(members, going)
-        if online is None:
-            return FailoverDecision(
-                partial=False,
-                reason="no node that stays up could confirm which nodes are online "
-                "(unreachable, or without quorum)",
-            )
-
-        def gap(h: PveHostConfig) -> str:
-            if h.key in going:
-                return "going down"
-            if h.name not in online:
-                return "offline"
-            if not self._power_secured(h):
-                return "UPS not confirmed on mains"
-            return ""
-
-        intact: list[str] = []
-        missing: list[str] = []
-        for site, hosts in sites.items():
-            bad = [f"{h.name} {gap(h)}" for h in hosts if gap(h)]
-            if bad:
-                missing.append(f"site {site}: {', '.join(bad)}")
-            else:
-                intact.append(site)
-        if intact:
-            return FailoverDecision(partial=True, intact=intact)
-        return FailoverDecision(
-            partial=False,
-            reason="no site would stay up complete (" + "; ".join(missing) + ")",
+        # The live read is the only part that is not pure; the rule is decide.py's, shared
+        # with the simulation (#58). Skipped when every site loses a node anyway — no
+        # answer could change the outcome, and asking costs time on battery.
+        online = (
+            None
+            if decide.every_site_loses_a_node(self._sites(members), going)
+            else await self._online_nodes(members, going)
         )
+        return decide.decide_failover(members, going, online, self._power_secured, info)
 
     async def _announce_partial(
         self, name: str, members: list[PveHostConfig],
@@ -3067,7 +3223,9 @@ class Engine:
             )
         dry = self.cfg.dry_run
         await self._emit(
-            f"{'DRY-RUN: ' if dry else ''}Cluster {name}: partial outage",
+            EV.SITE_PARTIAL_OUTAGE(
+                f"{'DRY-RUN: ' if dry else ''}Cluster {name}: partial outage", cluster=name
+            ),
             f"Only {', '.join(m.name for m in going) or 'nodes without a site'} "
             f"{'would be' if dry else 'are'} shut down. Site "
             f"{', '.join(decision.intact)} stays up complete ({', '.join(stay)}), so the "
@@ -3144,6 +3302,15 @@ class Engine:
             if isinstance(h, PveHostConfig) and h.enabled and h.cluster
         ]
 
+    def _wants_votes(self) -> bool:
+        """Read corosync votes and the QDevice state only where site failover counts
+        them (#57): a cluster member carries a site. Every other cluster is spared the
+        two requests — on the shutdown path as well."""
+        return any(
+            isinstance(h, PveHostConfig) and h.enabled and h.cluster and h.cluster_site
+            for h in self.cfg.hosts
+        )
+
     async def _inspect_clusters(self) -> dict[str, cluster.ClusterInfo]:
         """Inspect each configured cluster once, via its first reachable member.
 
@@ -3159,9 +3326,9 @@ class Engine:
         own_hostname = _hostname()
         infos = await asyncio.gather(
             *(
-                cluster.inspect(
+                self.io.inspect(
                     h, self_vmid=ap.self_vmid, self_node=ap.self_node,
-                    hostname=own_hostname,
+                    hostname=own_hostname, want_votes=self._wants_votes(),
                 )
                 for h in hosts
             )
@@ -3230,12 +3397,15 @@ class Engine:
             # The same budget the preparation gets, and never less than the module
             # default: arming HA back is exactly as slow as disarming it, and this runs
             # with mains back, so there is no battery to spend.
-            result = await cluster.restore(
+            result = await self.io.restore(
                 host,
                 timeout=max(60.0, float(self.cfg.thresholds.cluster_prep_timeout_s)),
             )
             await self._emit(
-                f"Cluster {name}: restore {'done' if result.ok else 'FAILED'}",
+                (EV.CLUSTER_RESTORED if result.ok else EV.CLUSTER_RESTORE_FAILED)(
+                        f"Cluster {name}: restore {'done' if result.ok else 'FAILED'}",
+                        cluster=name,
+                    ),
                 result.message,
                 db.WARNING if result.ok else db.CRITICAL,
             )
@@ -3286,7 +3456,9 @@ class Engine:
             if missing:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: token privileges incomplete",
+                    EV.CLUSTER_PRIVILEGES_INCOMPLETE(
+                        f"Cluster {name}: token privileges incomplete", cluster=name
+                    ),
                     f"Missing: {', '.join(missing)}. The cluster preparation before a "
                     f"shutdown will not work until they are granted. Sys.* are read on "
                     f"'/', the VM ones also count on '/vms'.",
@@ -3313,7 +3485,9 @@ class Engine:
             if wants_ceph and info.ceph_unavailable:
                 warned += 1
                 await self._hint(
-                    f"Cluster {name}: Ceph flags enabled, but no Ceph found",
+                    EV.CLUSTER_CEPH_NOT_FOUND(
+                        f"Cluster {name}: Ceph flags enabled, but no Ceph found", cluster=name
+                    ),
                     "'Set Ceph maintenance flags' is ticked, yet this cluster does not "
                     "run Ceph. The step is skipped before every shutdown. Untick it — "
                     f"then {cluster.PRIV_MODIFY} is not needed on '/' either.",
@@ -3323,7 +3497,7 @@ class Engine:
             if not info.quorate:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: no quorum",
+                    EV.CLUSTER_NO_QUORUM(f"Cluster {name}: no quorum", cluster=name),
                     "The cluster has no quorum. Cluster-wide preparation before a "
                     "shutdown cannot be carried out in this state.",
                     db.WARNING,
@@ -3342,7 +3516,9 @@ class Engine:
             if info.nodes and cov.missing:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: not every node is a configured target",
+                    EV.CLUSTER_NODES_NOT_COVERED(
+                        f"Cluster {name}: not every node is a configured target", cluster=name
+                    ),
                     cluster.coverage_report(info.nodes, cov),
                     db.WARNING,
                 )
@@ -3351,7 +3527,9 @@ class Engine:
             if info.ceph_flags_set:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: Ceph maintenance flags still set",
+                    EV.CLUSTER_CEPH_FLAGS_STILL_SET(
+                        f"Cluster {name}: Ceph maintenance flags still set", cluster=name
+                    ),
                     f"{', '.join(info.ceph_flags_set)} are still active, so Ceph is not "
                     f"rebalancing or recovering. Use 'Restore cluster' once the cluster "
                     f"is fully back.",
@@ -3362,7 +3540,9 @@ class Engine:
             if info.ha_disarmed:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: HA is still disarmed",
+                    EV.CLUSTER_HA_STILL_DISARMED(
+                        f"Cluster {name}: HA is still disarmed", cluster=name
+                    ),
                     "The HA manager is disarmed, so a real node failure would not be "
                     "handled. Use 'Restore cluster' to arm it again.",
                     db.WARNING,
@@ -3383,7 +3563,9 @@ class Engine:
                 if name not in self._disarm_unsupported_warned:
                     self._disarm_unsupported_warned.add(name)
                     await self._hint(
-                        f"Cluster {name}: HA disarm not available",
+                        EV.CLUSTER_HA_DISARM_UNAVAILABLE(
+                            f"Cluster {name}: HA disarm not available", cluster=name
+                        ),
                         "Arming/disarming HA needs Proxmox VE 9.2 or newer. Ceph flags "
                         "are still set as configured. As an alternative, set the "
                         "datacenter option shutdown_policy=freeze, which keeps HA "
@@ -3407,7 +3589,9 @@ class Engine:
                 )
                 warned += 1
                 await self._hint(
-                    f"Cluster {name}: shutdown_policy is '{policy}'",
+                    EV.CLUSTER_SHUTDOWN_POLICY(
+                        f"Cluster {name}: shutdown_policy is '{policy}'", cluster=name
+                    ),
                     f"HA will not be disarmed, so on power-off the HA services are "
                     f"recovered onto nodes that are shutting down themselves."
                     f"{extra} Recommended: shutdown_policy=freeze.",
@@ -3419,7 +3603,7 @@ class Engine:
             # the same daily cadence as the per-host "ok" lines.
             if not warned and log_ok:
                 self._log_quiet(
-                    f"Cluster {name}: ok",
+                    EV.CLUSTER_OK(f"Cluster {name}: ok", cluster=name),
                     f"{len(info.nodes)} nodes ({info.nodes_online} online), quorum ok, "
                     f"Ceph {'flags clean' if info.ceph_configured else 'not configured'}, "
                     f"HA {info.ha_armed_state or 'stack not reporting a state'} "
@@ -3482,7 +3666,9 @@ class Engine:
                 "because any node asked for it, but set it the same way everywhere."
             )
         await self._hint(
-            f"Cluster {name}: its nodes are fed by different UPS devices",
+            EV.CLUSTER_MIXED_FEEDS(
+                f"Cluster {name}: its nodes are fed by different UPS devices", cluster=name
+            ),
             ", ".join(
                 f"{h.name}: " + (", ".join(
                     (self.cfg.ups_by_id(u).label if self.cfg.ups_by_id(u) else u)
@@ -3512,7 +3698,7 @@ class Engine:
         if conflicts:
             # Only reachable through a hand-edited config.yaml: the API refuses it.
             await self._emit(
-                f"Cluster {name}: site failover is OFF",
+                EV.SITE_FAILOVER_OFF(f"Cluster {name}: site failover is OFF", cluster=name),
                 f"Sites are set ({', '.join(sites)}), but {'; '.join(conflicts)}. Until "
                 f"that is fixed this cluster is handled as if it had no sites: the first "
                 f"node due prepares the whole cluster.",
@@ -3528,7 +3714,10 @@ class Engine:
             if guest is not None:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: this appliance seems to run inside the cluster",
+                    EV.SITE_APPLIANCE_INSIDE(
+                        f"Cluster {name}: this appliance seems to run inside the cluster",
+                        cluster=name,
+                    ),
                     f"{guest.label} carries this appliance's host name "
                     f"('{_hostname()}'). Site failover needs the appliance OUTSIDE the "
                     f"cluster: inside, it goes down with its site and nobody shuts the "
@@ -3547,7 +3736,10 @@ class Engine:
             if f in seen:
                 warned += 1
                 await self._hint(
-                    f"Cluster {name}: sites {seen[f]} and {s} share their UPS devices",
+                    EV.SITE_SHARED_UPS(
+                        f"Cluster {name}: sites {seen[f]} and {s} share their UPS devices",
+                        cluster=name,
+                    ),
                     "Both sites are fed by the same UPS devices, so they fail together "
                     "and a partial outage can never happen between them. Assign each "
                     "site's hosts the UPS that really feeds that room.",
@@ -3560,7 +3752,9 @@ class Engine:
             warned += 1
             policy = info.shutdown_policy or "conditional (default)"
             await self._hint(
-                f"Cluster {name}: shutdown_policy is '{policy}'",
+                EV.SITE_SHUTDOWN_POLICY(
+                    f"Cluster {name}: shutdown_policy is '{policy}'", cluster=name
+                ),
                 "With site failover the nodes of a failing site are shut down with HA "
                 "armed, and the datacenter's shutdown_policy decides what happens to the "
                 "HA guests: 'migrate' moves them live to the site that stays up, "
@@ -3572,7 +3766,9 @@ class Engine:
         if not any(h.cluster_ha_disarm for h in members) or info.disarm_unavailable:
             warned += 1
             await self._hint(
-                f"Cluster {name}: a full outage cannot be prepared",
+                EV.SITE_FULL_OUTAGE_UNPREPARED(
+                    f"Cluster {name}: a full outage cannot be prepared", cluster=name
+                ),
                 "When no complete site is left, the cluster is prepared before it goes "
                 "down - and that starts with disarming HA, which needs Proxmox VE 9.2+ "
                 "and 'Disarm the HA manager' on the host cards. Without it the last site "
@@ -3583,7 +3779,7 @@ class Engine:
         if self.cfg.thresholds.rearm_after_mains_min is None:
             warned += 1
             await self._hint(
-                f"Cluster {name}: automatic re-arm is off",
+                EV.SITE_REARM_OFF(f"Cluster {name}: automatic re-arm is off", cluster=name),
                 "The nodes of a site that went down stay marked as down until the "
                 "appliance re-arms. With the automatic re-arm off that only happens on a "
                 "manual reset, so until then a failure of the other site always shuts the "
@@ -3591,44 +3787,72 @@ class Engine:
                 db.WARNING,
             )
 
-        # Ceph monitors are in the monmap, a tiebreaker outside both sites included, so
-        # this one can be checked. Corosync's quorum device cannot be seen from the API
-        # this appliance reads, so the node count is only a hint.
+        # The same arithmetic the decision uses (cluster.quorum_after), one site at a time
+        # with everything else assumed online. A site whose loss costs the rest its quorum
+        # is not a danger any more since #57 — the decision then shuts the whole cluster
+        # down instead of stranding the rest — but it does mean site failover can never
+        # help for that site, and that is worth knowing before the outage.
+        all_nodes = set(info.nodes)
         for s, hs in sites.items():
             gone = {h.name for h in hs}
-            if info.mon_nodes:
+            outlook = cluster.quorum_after(info, all_nodes - gone)
+            if not outlook.mon_ok:
+                warned += 1
                 left = [m for m in info.mon_nodes if m not in gone]
-                if len(left) * 2 <= len(info.mon_nodes):
-                    warned += 1
-                    await self._hint(
+                await self._hint(
+                    EV.SITE_CEPH_QUORUM_LOST(
                         f"Cluster {name}: Ceph loses its quorum without site {s}",
-                        f"Without site {s} only {len(left)} of {len(info.mon_nodes)} Ceph "
-                        f"monitors remain, so the other site cannot carry on: Ceph stops "
-                        f"all IO. A stretched cluster needs a tiebreaker monitor outside "
-                        f"both sites (Ceph stretch mode).",
-                        db.WARNING,
-                    )
-            total = len(info.nodes)
-            left_nodes = total - len(gone & set(info.nodes))
-            note = (name, f"quorum:{s}")
-            if total and left_nodes * 2 <= total and note not in self._site_notes:
-                self._site_notes.add(note)
-                self._log_quiet(
-                    f"Cluster {name}: check the quorum without site {s}",
-                    f"Without site {s} only {left_nodes} of {total} nodes remain, which is "
-                    f"no majority on its own. The other site keeps quorum only with a vote "
-                    f"from a third location - a QDevice or a witness node. This appliance "
-                    f"cannot see a QDevice; if there is none, an armed HA manager fences "
-                    f"(reboots) the remaining nodes.",
-                    db.INFO,
+                        cluster=name, site=s,
+                    ),
+                    f"Without site {s} only {len(left)} of {len(info.mon_nodes)} Ceph "
+                    f"monitors remain, so the other site cannot carry on alone: a failure "
+                    f"of site {s} is therefore always a full, prepared shutdown of the "
+                    f"cluster. A stretched cluster needs a tiebreaker monitor outside "
+                    f"both sites (Ceph stretch mode).",
+                    db.WARNING,
                 )
+            if not outlook.corosync_ok:
+                warned += 1
+                qdev = (
+                    f"The QDevice reports '{info.qdevice_state}', which casts no vote. "
+                    if info.qdevice_state and not info.qdevice_connected
+                    else "No QDevice vote was found. " if not info.qdevice_connected
+                    else ""
+                )
+                await self._hint(
+                    EV.SITE_COROSYNC_QUORUM_LOST(
+                        f"Cluster {name}: the rest has no quorum without site {s}",
+                        cluster=name, site=s,
+                    ),
+                    f"Without site {s} the remaining nodes hold no majority of the "
+                    f"corosync votes ({outlook.reason}). {qdev}A failure of site {s} is "
+                    f"therefore always a full, prepared shutdown of the cluster - leaving "
+                    f"the rest running would get it fenced by HA. To let the other sites "
+                    f"carry on, add a vote at a third location: a QDevice or a witness "
+                    f"node.",
+                    db.WARNING,
+                )
+
+        # Partial outages add up: the rule above holds after every site that fails, not
+        # only the first. Said once, quietly — it is how the feature works, not a fault.
+        note = (name, "quorum:cumulative")
+        if len(sites) >= 3 and note not in self._site_notes:
+            self._site_notes.add(note)
+            self._log_quiet(
+                EV.SITE_PARTIAL_ADD_UP(f"Cluster {name}: partial outages add up", cluster=name),
+                "Each partial outage is checked against the nodes that are still up after "
+                "it, counting the sites that failed earlier in the same outage. Once the "
+                "nodes left running would lose corosync quorum or the Ceph monitor "
+                "majority, the rest of the cluster is prepared and shut down as a whole.",
+                db.INFO,
+            )
 
         unsited = [h.name for h in members if not h.cluster_site]
         note = (name, "unsited:" + ",".join(sorted(unsited)))
         if unsited and note not in self._site_notes:
             self._site_notes.add(note)
             self._log_quiet(
-                f"Cluster {name}: nodes without a site",
+                EV.SITE_UNSITED_NODES(f"Cluster {name}: nodes without a site", cluster=name),
                 f"{', '.join(unsited)} carry no site, so they never count as able to carry "
                 f"the cluster on their own - right for a witness or quorum-only node. If "
                 f"one of them is a full node, give it the site it stands in.",
@@ -3671,7 +3895,9 @@ class Engine:
                 continue
             warned += 1
             await self._hint(
-                f"Cluster {name}: '{label}' is not set the same on every node",
+                EV.CLUSTER_SWITCH_DISAGREEMENT(
+                    f"Cluster {name}: '{label}' is not set the same on every node", cluster=name
+                ),
                 f"On: {', '.join(on)}. Off: {', '.join(off)}. This switch acts on the "
                 f"whole cluster, so it cannot be half on: {effect}, because at least one "
                 f"node asked for it. Set it the same way on every node of this cluster so "
@@ -3723,7 +3949,9 @@ class Engine:
             # Deliberately not worded "not every node ...": the coverage warning
             # above already opens that way, and two events whose subjects differ only
             # after the sixth word are two events nobody tells apart in a feed.
-            f"Cluster {name}: some nodes are left out of the cluster handling",
+            EV.CLUSTER_NODES_LEFT_OUT(
+                f"Cluster {name}: some nodes are left out of the cluster handling", cluster=name
+            ),
             f"{', '.join(outsiders)} "
             + ("is" if len(outsiders) == 1 else "are")
             + f" configured and active here, and the API reports "
@@ -3762,7 +3990,9 @@ class Engine:
         if info.guests_unreadable:
             warned += 1
             await self._emit(
-                f"Cluster {name}: the guest list cannot be read",
+                EV.CLUSTER_GUESTS_UNREADABLE(
+                    f"Cluster {name}: the guest list cannot be read", cluster=name
+                ),
                 "Stopping the guests before the nodes needs VM.Audit and VM.PowerMgmt "
                 "(on '/' or '/vms'). Note that /cluster/resources filters by privilege "
                 "instead of refusing, so an empty answer is never read as 'no guests'.",
@@ -3786,7 +4016,9 @@ class Engine:
                 ),
             }.get(source, "No guest has been selected and none carries this hostname.")
             await self._emit(
-                f"Cluster {name}: this appliance's own guest is unknown",
+                EV.CLUSTER_SELF_GUEST_UNKNOWN(
+                    f"Cluster {name}: this appliance's own guest is unknown", cluster=name
+                ),
                 f"{reason} Until it is selected under Settings -> Appliance the "
                 f"cluster-wide guest shutdown is skipped, because stopping every guest "
                 f"would stop this appliance in the middle of the outage. Tick 'not a "
@@ -3800,7 +4032,9 @@ class Engine:
             if info.self_guest_on_ceph:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: this appliance runs on Ceph storage",
+                    EV.CLUSTER_SELF_ON_CEPH(
+                        f"Cluster {name}: this appliance runs on Ceph storage", cluster=name
+                    ),
                     f"{guest.label} uses "
                     f"{', '.join(s for s in info.self_guest_storages if s in info.ceph_storages)}"
                     f", which is Ceph-backed. Once the OSDs drop below min_size its own "
@@ -3817,7 +4051,10 @@ class Engine:
             if owner is not None and not owner.this_host:
                 warned += 1
                 await self._emit(
-                    f"Cluster {name}: this appliance's node is not marked 'this host'",
+                    EV.CLUSTER_SELF_NODE_NOT_THIS_HOST(
+                        f"Cluster {name}: this appliance's node is not marked 'this host'",
+                        cluster=name,
+                    ),
                     f"{guest.label} runs on {guest.node}, but that host is not marked as "
                     f"the one carrying this appliance, so it is not forced to shut down "
                     f"last. Selecting the guest under Settings -> Appliance sets this "
@@ -3828,7 +4065,9 @@ class Engine:
         advisory = cluster.advisory_privileges(info) if wants_ceph else []
         if advisory:
             self._log_quiet(
-                f"Cluster {name}: storage check unavailable",
+                EV.CLUSTER_STORAGE_CHECK_UNAVAILABLE(
+                    f"Cluster {name}: storage check unavailable", cluster=name
+                ),
                 f"Without {', '.join(advisory)} it cannot be checked whether this "
                 f"appliance's own guest lives on Ceph. Everything else works.",
                 db.INFO,
@@ -3849,16 +4088,25 @@ class Engine:
         report = cluster.mon_order_report(order, info.mon_nodes, this_node)
         if report:
             warned += 1
-            await self._hint(f"Cluster {name}: MON nodes are not shut down last",
-                             report, db.WARNING)
+            await self._hint(
+                EV.CLUSTER_MON_ORDER(
+                    f"Cluster {name}: MON nodes are not shut down last",
+                    cluster=name,
+                ),
+                report,
+                db.WARNING,
+            )
 
         return warned
 
     def _log_quiet(self, subject: str, body: str, severity: str) -> None:
         """Write an event without firing notifications (for routine successes)."""
+        self._trace_event(subject, body, severity)
+        if self.sandbox:
+            return
         log.info("%s — %s", subject, body)
         try:
-            db.log_event(subject, body, severity)
+            self.io.log_event(subject, body, severity)
         except Exception as exc:  # noqa: BLE001
             log.warning("Event log write failed: %s", exc)
 
@@ -3877,13 +4125,17 @@ class Engine:
         if self.cfg.dry_run:
             self.host_fired[host.key] = True
             await self._emit(
-                "DRY-RUN: shutdown would be triggered",
+                EV.HOST_SHUTDOWN_DRY_RUN(
+                    "DRY-RUN: shutdown would be triggered", host=host.key,
+                    stage=self._trace_current_stage, reason=reason,
+                ),
                 f"Host {host.name} — reason: {reason}. NOTHING will be shut down.",
                 db.CRITICAL,
             )
             return
 
-        ok, msg = await targets.shutdown(
+        sent_at = asyncio.get_running_loop().time()
+        ok, msg = await self.io.shutdown(
             host,
             timeout=self.cfg.thresholds.host_shutdown_timeout_s,
             # Only where this entry owns its API URL is "the node behind it" unambiguous.
@@ -3911,24 +4163,242 @@ class Engine:
             }
         )
         if ok:
-            subject = f"Host {host.name}: shutdown sent"
+            subject = EV.HOST_SHUTDOWN_SENT(
+                f"Host {host.name}: shutdown sent", host=host.key,
+                stage=self._trace_current_stage, reason=reason,
+                duration_s=round(asyncio.get_running_loop().time() - sent_at, 1),
+            )
             body = f"Reason: {reason}. {msg}"
             severity = db.WARNING  # not routine either (see "shutdown aborted" above)
         elif not done:
-            subject = f"Host {host.name}: shutdown failed — retrying"
+            subject = EV.HOST_SHUTDOWN_RETRY(
+                f"Host {host.name}: shutdown failed — retrying", host=host.key
+            )
             body = (
                 f"Reason: {reason}. {msg} Attempt {attempts} of {MAX_SHUTDOWN_ATTEMPTS}; "
                 f"the next poll tries again."
             )
             severity = db.WARNING
         else:
-            subject = f"Host {host.name}: shutdown FAILED"
+            subject = EV.HOST_SHUTDOWN_FAILED(
+                f"Host {host.name}: shutdown FAILED", host=host.key,
+                duration_s=round(asyncio.get_running_loop().time() - sent_at, 1),
+            )
             body = (
                 f"Reason: {reason}. {msg} Gave up after {attempts} attempts — this "
                 f"machine is still running."
             )
             severity = db.CRITICAL
         await self._emit(subject, body, severity)
+
+    # -- outage replay (#59) ------------------------------------------------------
+    def _trace_topology(self) -> dict:
+        """The estate as it is now — ids, names, feeds, order. Never a URL or secret."""
+        return {
+            "version": __version__,
+            "dry_run": self.cfg.dry_run,
+            "ups": [{"id": u.id, "name": u.label} for u in self.cfg.ups],
+            "hosts": [
+                {
+                    "key": h.key, "name": h.name, "type": getattr(h, "type", "pve"),
+                    "feeds": self.cfg.feed_ids_for(h), "policy": h.ups_policy,
+                    "order": h.order, "this_host": bool(h.this_host),
+                    "site": getattr(h, "cluster_site", "") or "",
+                    "cluster": self.host_states.get(h.key, {}).get("cluster_name") or "",
+                }
+                for h in self.cfg.ordered_hosts()
+            ],
+        }
+
+    def _trace_state(self) -> dict[str, dict]:
+        """UPS, host and cluster states in the player's vocabulary (app/simulate.py)."""
+        ups = {}
+        for u in self.cfg.ups:
+            rt = self.ups_rt.get(u.id)
+            if rt is None:
+                continue
+            if not rt.state.reachable and (rt.state.last_poll is not None or rt.state.error):
+                ups[u.id] = "lost_triggered" if rt.triggered else "lost"
+            elif rt.triggered:
+                ups[u.id] = "triggered"
+            elif rt.state.on_battery or rt.on_battery_since is not None:
+                ups[u.id] = "battery"
+            else:
+                ups[u.id] = "mains"
+        hosts = {}
+        for h in self.cfg.ordered_hosts():
+            st = self.host_states.get(h.key, {})
+            if st.get("shutdown_state") == "sent" or self.host_fired.get(h.key):
+                hosts[h.key] = "down"
+            elif st.get("shutdown_state") == "failed" or self._host_trigger_reason(h):
+                hosts[h.key] = "due"
+            else:
+                hosts[h.key] = "up"
+        clusters = {}
+        for name in set(self.cluster_states) | set(self.cluster_prepared):
+            prep = (
+                ("failed" if self.cluster_prep_failed.get(name) else "done")
+                if self.cluster_prepared.get(name) else ""
+            )
+            clusters[name] = {"mode": self.cluster_episode_mode.get(name, ""), "prep": prep}
+        return {"ups": ups, "hosts": hosts, "clusters": clusters}
+
+    def outage_active(self) -> bool:
+        """Anything that is, or may still become, a shutdown: an outage, a latched trigger,
+        a fired host, or a silent UPS whose silence alone can end in a shutdown.
+
+        What the outage recording follows (#59), and what keeps the simulation (#58) off
+        the event loop while a real outage is being handled.
+        """
+        return bool(
+            self._outage_in_progress()
+            or any(rt.triggered for rt in self.ups_rt.values())
+            or any(self.host_fired.values())
+            # A UPS that stopped answering, where silence alone can end in a shutdown
+            # ("shutdown on prolonged communication loss"): recorded from the first
+            # silent poll, or the replay would start at the shutdown itself.
+            or any(
+                (rt := self.ups_rt.get(u.id)) is not None
+                and not rt.state.reachable and rt.state.last_poll is not None
+                and self.cfg.effective_thresholds(u).comm_loss_shutdown_after_min
+                for u in self.cfg.ups
+            )
+        )
+
+    def _trace_tick(self) -> None:
+        """Open, extend or close the recorded outage. Never raises, never blocks."""
+        try:
+            active = self.outage_active()
+            now = _now().timestamp()
+            if self._trace_oid is None:
+                # The recording belongs to the history: kept and cleared with it, and not
+                # started while it is switched off. One already open runs to its end. The
+                # simulation records in memory only, whatever the history says.
+                if not active or not (self.sandbox or self.cfg.history.enabled):
+                    return
+                self._trace_oid = int(now * 1000)
+                self._trace_stage = 0
+                self._trace_marked = False
+                self._trace_last = {}
+                self._trace_buf.append(("open", self._trace_oid, now, self._trace_topology()))
+            state = self._trace_state()
+            changed = {
+                part: {k: v for k, v in state[part].items()
+                       if self._trace_last.get(part, {}).get(k) != v}
+                for part in state
+            }
+            if any(changed.values()):
+                self._trace_buf.append(("record", self._trace_oid, now, "state", None, changed))
+                self._trace_last = state
+            if not self._trace_marked and any(v == "down" for v in state["hosts"].values()):
+                self._trace_marked = True
+                self._trace_buf.append(("shutdown", self._trace_oid))
+            if not active:
+                self._trace_buf.append(("close", self._trace_oid, now))
+                self._trace_oid = None
+                self._trace_current_stage = None
+        except Exception as exc:  # noqa: BLE001 - the replay never touches the loop
+            log.debug("Trace tick failed: %s", exc)
+        # Separately guarded: this runs on the first line of every _evaluate(), so nothing
+        # in it may ever stand between a poll and its shutdown decision.
+        try:
+            self._trace_kick()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Trace kick failed: %s", exc)
+
+    def _trace_event(self, subject: str, body: str, severity: str) -> None:
+        """Append an event to the recorded outage, if one is open. Never raises."""
+        if getattr(self, "_trace_oid", None) is None:
+            return
+        try:
+            self._trace_buf.append((
+                "record", self._trace_oid, _now().timestamp(), "event", code_of(subject),
+                {"subject": str(subject)[: trace.MAX_TEXT], "body": str(body)[: trace.MAX_TEXT],
+                 "severity": severity, "params": params_of(subject)},
+            ))
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Trace event failed: %s", exc)
+
+    def _trace_kick(self) -> None:
+        """Hand what is queued to the writer thread, unless it is still busy."""
+        if self.sandbox:
+            return  # a simulation reads its trace from memory and never writes it
+        if self._trace_task is not None and not self._trace_task.done():
+            overflow = len(self._trace_buf) - TRACE_BUFFER_MAX
+            if overflow > 0:
+                # Keep the opening record: without it the rest belongs to nothing.
+                keep_open = [op for op in self._trace_buf[:overflow] if op[0] == "open"]
+                self._trace_buf = keep_open + self._trace_buf[overflow:]
+            return
+        if not self._trace_buf:
+            return
+        ops, self._trace_buf = self._trace_buf, []
+        try:
+            self._trace_task = asyncio.get_running_loop().create_task(
+                self._trace_write(ops), name="pve-usv-trace"
+            )
+        except RuntimeError:  # no running loop (a synchronous test): keep them queued
+            self._trace_buf = ops + self._trace_buf
+
+    async def _trace_write(self, ops: list[tuple]) -> None:
+        try:
+            await _on_disk(trace.apply, ops)
+        except Exception as exc:  # noqa: BLE001 - a broken trace must not spam the log
+            if not self._trace_failing:
+                log.warning("Writing the outage trace failed (records are dropped): %s", exc)
+            self._trace_failing = True
+        else:
+            self._trace_failing = False
+
+    async def _trace_flush(self, budget_s: float) -> None:
+        """Get what is queued onto the disk, but never wait longer than ``budget_s``."""
+        if self.sandbox or (
+            self._trace_oid is None and all(op[0] == "prune" for op in self._trace_buf)
+        ):
+            return  # nothing of an outage to save (history off): not a second of battery
+        deadline = asyncio.get_running_loop().time() + budget_s
+        try:
+            for _ in range(2):  # the write in flight, then the rest
+                task = self._trace_task
+                if task is not None and not task.done():
+                    left = deadline - asyncio.get_running_loop().time()
+                    if left <= 0:
+                        return
+                    await asyncio.wait_for(asyncio.shield(task), timeout=left)
+                if not self._trace_buf:
+                    return
+                self._trace_kick()
+        except (asyncio.TimeoutError, TimeoutError):
+            log.info("Outage trace not flushed within %.1f s; the shutdown goes on", budget_s)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Trace flush failed: %s", exc)
+
+    async def _trace_resume(self) -> None:
+        """After a restart: continue the outage that was being recorded, or close it."""
+        if self._trace_resumed or self.sandbox:
+            return
+        self._trace_resumed = True
+        # Total, like everything the replay does: this runs in _loop() BEFORE the poll loop
+        # and outside its guard, so anything escaping here would stop the engine for good.
+        try:
+            # No file, nothing to resume — and no trace.db created for a history that is
+            # switched off (the recording belongs to the history, #59).
+            if not trace.exists():
+                return
+            found = await asyncio.wait_for(_on_disk(trace.open_outage), timeout=3)
+            if not found:
+                return
+            now = _now().timestamp()
+            oid = int(found["id"])
+            self._trace_buf.append(("record", oid, now, "restart", None, {}))
+            if now - float(found["started"]) > trace.RESUME_MAX_AGE_S:
+                self._trace_buf.append(("close", oid, now))
+            else:
+                # The first tick decides: still an outage -> it goes on; mains back -> closed.
+                self._trace_oid = oid
+            self._trace_kick()
+        except Exception as exc:  # noqa: BLE001 - the replay never touches the loop
+            log.debug("Trace resume failed: %s", exc)
 
     # -- notifications + event log ------------------------------------------
     async def _hint(self, subject: str, body: str, severity: str) -> None:
@@ -3947,6 +4417,9 @@ class Engine:
             _EMITTING_HINT.reset(token)
 
     async def _emit(self, subject: str, body: str, severity: str) -> None:
+        self._trace_event(subject, body, severity)
+        if self.sandbox:
+            return
         log.log(
             logging.WARNING if severity != db.INFO else logging.INFO,
             "%s — %s",
@@ -3954,11 +4427,16 @@ class Engine:
             body,
         )
         try:
-            db.log_event(subject, body, severity)
+            self.io.log_event(subject, body, severity)
         except Exception as exc:  # noqa: BLE001
             log.warning("Event log write failed: %s", exc)
-        await notify.notify(
-            self.cfg.notifications, f"[PVE-UPS] {subject}", body, self.snapshot(), severity,
+        # The prefixed text keeps the event code (app/events.py), so every target can name
+        # it. A plain string — a caller outside the catalog — simply goes without one.
+        prefixed = EventSubject(
+            f"[PVE-UPS] {subject}", code_of(subject), params_of(subject)
+        )
+        await self.io.notify(
+            self.cfg.notifications, prefixed, body, self.snapshot(), severity,
             # Never for a CRITICAL, whoever called: muting hints must not be able to mute
             # something that stands between the estate and a clean shutdown.
             hint=_EMITTING_HINT.get() and severity != db.CRITICAL,
@@ -3998,6 +4476,10 @@ class Engine:
             # Watts, measured or estimated from the load (sources.estimate_power, #47).
             "power_w": st.power_w,
             "power_estimated": st.power_estimated,
+            # Informational, NUT only for now (#52): None where the source has none.
+            "input_voltage": st.input_voltage,
+            "input_voltage_nominal": st.input_voltage_nominal,
+            "test_result": st.test_result,
             # Both only while the UPS really is on battery. This used to be passed through
             # whatever the state, so a card holding on to the last transfer's counter read
             # as a multi-day outage on a UPS sitting happily on mains.
@@ -4074,6 +4556,8 @@ class Engine:
                     # collapsed host card, the way "this host" shows its star.
                     "cluster": bool(getattr(h, "cluster", False)),
                     "cluster_name": st.get("cluster_name") or None,
+                    # Site failover room ("" without one) — the simulation's presets (#58).
+                    "site": getattr(h, "cluster_site", "") or "",
                     "order": h.order,
                     "ups_ids": list(h.ups_ids),
                     "ups_policy": h.ups_policy,
@@ -4106,6 +4590,10 @@ class Engine:
         return {
             "appliance": {
                 "version": __version__,
+                # The zone every time on the dashboard is shown in (#55): IANA name, or
+                # "" when the system does not say — the browser then uses the offset.
+                "timezone": localtime.zone_name(),
+                "utc_offset_s": localtime.utc_offset_s(),
                 "uptime_s": int((_now() - self.started_at).total_seconds()),
                 "engine_state": self.state,
                 "dry_run": self.cfg.dry_run,
@@ -4146,6 +4634,8 @@ class Engine:
             # How the notification targets themselves are doing. The shutdown credentials
             # have had a self-test and a chip for releases; these had a journald line.
             "webhooks": self._webhook_snapshot(),
+            "email": self._email_snapshot(),
+            "email_queued": notify.mail_queue_length(),
         }
 
     def _webhook_snapshot(self) -> list[dict]:
@@ -4161,6 +4651,21 @@ class Engine:
                 "last_delivery_error": seen.get(h.id, {}).get("error"),
             }
             for h in self.cfg.notifications.webhooks
+        ]
+
+    def _email_snapshot(self) -> list[dict]:
+        """Per e-mail target (#46): the same shape as the webhooks, plus the queue."""
+        seen = notify.mail_delivery_state()
+        return [
+            {
+                "id": m.id,
+                "name": m.label,
+                "enabled": m.enabled,
+                "last_delivery_ok": seen.get(m.id, {}).get("ok"),
+                "last_delivery_at": seen.get(m.id, {}).get("at"),
+                "last_delivery_error": seen.get(m.id, {}).get("error"),
+            }
+            for m in self.cfg.notifications.email
         ]
 
     def _self_guest_snapshot(self) -> dict:
@@ -4226,6 +4731,10 @@ class Engine:
                     "guests_running": len(info.running_guests),
                     "guests_readable": info.guests_read,
                     "mon_nodes": list(info.mon_nodes),
+                    # What site failover counts (#57): votes per node, and the QDevice
+                    # state as the node reported it ("" = none or unread).
+                    "node_votes": dict(info.node_votes),
+                    "qdevice_state": info.qdevice_state,
                     "self_guest_vmid": info.self_guest.vmid if info.self_guest else None,
                     "self_guest_on_ceph": info.self_guest_on_ceph,
                     # The guest stop will run here (Ceph, or its own switch) — and if so,

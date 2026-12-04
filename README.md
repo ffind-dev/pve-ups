@@ -293,7 +293,7 @@ from Proxmox VE and explain the commands above:
   the browser language; user manual built in (English and German — the Italian UI links
   to the English one).
 - Per-UPS **threshold overrides** on top of the global defaults.
-- **History tab**: remaining runtime, load, charge and power of every UPS over time (1 hour to
+- **History tab**: remaining runtime, load, charge, power and (NUT) input voltage of every UPS over time (1 hour to
   90 days, or any start and end you pick), with outages, triggers and unreachable stretches as coloured bands, event-log
   markers, drag-to-zoom, an outage table and CSV export. Kept for a configurable number of
   days in its own small database and written in the background, so it never touches the
@@ -325,7 +325,17 @@ from Proxmox VE and explain the commands above:
   room loses power, only its nodes go down and HA takes over in the other room; only when
   no complete room is left is the cluster prepared and shut down as a whole. Needs a quorum
   vote at a third location and PVE-UPS running outside the cluster (the Docker image fits
-  there) — see the manual, section “Clusters across two rooms”.
+  there) — see the manual, section “Clusters across two rooms”. A partial outage is only
+  allowed while the nodes left running keep corosync quorum and the Ceph monitor majority;
+  otherwise the rest goes down prepared instead of being fenced.
+- **Simulate an outage** with the real shutdown logic: a sandboxed copy of the engine runs
+  your configuration on a simulated clock. Switch each UPS between mains, on battery,
+  battery low and unreachable at any moment and watch the power-feed diagram, the events the
+  appliance would write, and why each host goes down or stays up. Nothing is sent to any
+  host.
+- **Replay of real outages**: every outage is recorded (topology at its start, every event
+  and state change) and can be played back from the History tab, with real timings, or
+  exported as JSON for a support question.
 - **Webhook notifications** on notable events — as many targets as you like, each with its
   own format (full status JSON, **Microsoft Teams**, **Slack**, **Discord**, **ntfy**,
   plain text, or a **custom template** with placeholder substitution), severity filter, a
@@ -336,6 +346,12 @@ from Proxmox VE and explain the commands above:
   nor the shutdown its battery. A target that stops working is reported like a broken
   shutdown credential: an event, a note on its card and a line on the dashboard — an
   alarm nobody receives is one nobody acts on.
+- **E-mail notifications** as a target of their own (STARTTLS/TLS, login, several
+  recipients, the same filter as the webhooks) — queued and sent in the background, so an
+  unreachable mail server never costs battery time.
+- **Fixed event codes** on every event and notification (e.g. 1001 “on battery”, 2001
+  “shutdown sent”), each explained in the manual's event reference — filterable in the
+  event log, and available to webhook receivers as `event_code`.
 - **REST status** (`/api/status`, `/api/health`) — read-only, no auth, no secrets;
   event log of the last 48 h included. `/api/health` also counts how many shutdown targets
   passed their last self-test, how many notification targets are delivering, and whether

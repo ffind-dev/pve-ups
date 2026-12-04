@@ -309,7 +309,7 @@ unterscheiden sich von Proxmox VE und erklären die Befehle oben:
   passend zur Browsersprache; eingebautes Benutzerhandbuch (Englisch und Deutsch — die
   italienische Oberfläche verweist auf das englische).
 - **Schwellen-Overrides je USV** zusätzlich zu den globalen Standardwerten.
-- **Reiter „Verlauf“**: Restlaufzeit, Last, Ladung und Leistung jeder USV im Zeitverlauf (1 Stunde
+- **Reiter „Verlauf“**: Restlaufzeit, Last, Ladung, Leistung und (NUT) Eingangsspannung jeder USV im Zeitverlauf (1 Stunde
   bis 90 Tage oder frei gewählter Beginn und frei gewähltes Ende), mit Ausfällen, Auslösern und Nicht-Erreichbarkeit als farbigen Bändern,
   Markierungen aus dem Ereignisprotokoll, Zoom per Ziehen, Ausfall-Tabelle und CSV-Export.
   Wird eine einstellbare Anzahl Tage in einer eigenen kleinen Datenbank aufbewahrt und im
@@ -346,7 +346,17 @@ unterscheiden sich von Proxmox VE und erklären die Befehle oben:
   Raum; erst wenn kein vollständiger Raum mehr bleibt, wird der Cluster vorbereitet und
   komplett heruntergefahren. Braucht eine Quorum-Stimme an einem dritten Standort und
   PVE-UPS außerhalb des Clusters (dafür passt das Docker-Image) — siehe Handbuch, Abschnitt
-  „Cluster über zwei Räume".
+  „Cluster über zwei Räume". Ein Teilausfall ist nur erlaubt, solange die weiterlaufenden
+  Knoten Corosync-Quorum und Ceph-Monitor-Mehrheit behalten; sonst geht der Rest vorbereitet
+  herunter, statt von HA per Fencing neu gestartet zu werden.
+- **Stromausfall simulieren** mit der echten Shutdown-Logik: Eine abgeschottete Kopie der
+  Engine läuft mit Ihrer Konfiguration auf einer simulierten Uhr. Jede USV jederzeit zwischen
+  Netz, Akkubetrieb, Akku schwach und nicht erreichbar umschalten und Versorgungsdiagramm,
+  die Ereignisse, die die Appliance schreiben würde, und den Grund je Host verfolgen. An
+  keinen Host wird etwas gesendet.
+- **Wiedergabe echter Ausfälle**: Jeder Ausfall wird aufgezeichnet (Topologie zu Beginn,
+  jedes Ereignis und jeder Zustandswechsel) und lässt sich im Reiter „Verlauf" mit echten
+  Zeiten abspielen oder für eine Support-Frage als JSON exportieren.
 - **Webhook-Benachrichtigungen** bei wichtigen Ereignissen — beliebig viele Ziele, jedes
   mit eigenem Format (vollständiges Status-JSON, **Microsoft Teams**, **Slack**,
   **Discord**, **ntfy**, Klartext oder eine **eigene Vorlage** mit Platzhalter-Ersetzung),
@@ -358,6 +368,12 @@ unterscheiden sich von Proxmox VE und erklären die Befehle oben:
   funktioniert, wird wie ein kaputtes Shutdown-Credential gemeldet: als Ereignis, als
   Hinweis auf seiner Karte und als Zeile im Dashboard — ein Alarm, den niemand bekommt,
   ist einer, auf den niemand reagiert.
+- **E-Mail-Benachrichtigungen** als eigenes Ziel (STARTTLS/TLS, Login, mehrere Empfänger,
+  derselbe Filter wie bei den Webhooks) — in eine Warteschlange gestellt und im Hintergrund
+  gesendet, ein nicht erreichbarer Mailserver kostet also nie Akkulaufzeit.
+- **Feste Ereigniscodes** an jedem Ereignis und jeder Benachrichtigung (z.B. 1001 „USV im
+  Akkubetrieb", 2001 „Shutdown gesendet"), jeder in der Ereignisreferenz des Handbuchs
+  erklärt — im Ereignisprotokoll filterbar und für Webhook-Empfänger als `event_code`.
 - **REST-Status** (`/api/status`, `/api/health`) — lesend, ohne Auth, ohne Secrets;
   Ereignisprotokoll der letzten 48 h inklusive. `/api/health` meldet zusätzlich, wie viele
   Shutdown-Ziele ihren letzten Selbsttest bestanden haben, wie viele

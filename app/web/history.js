@@ -18,7 +18,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 const hist = {
   // Per-viewer conveniences only (see histLoadPrefs); the data always comes from the API.
-  prefs: { range: "24h", ups: null, metric: "runtime", runtime: true, load: true, charge: true, power: true, info: false },
+  prefs: { range: "24h", ups: null, metric: "runtime", runtime: true, load: true, charge: true, power: true, voltage: true, info: false },
   zoom: null,       // {from, to} while zoomed in, else null
   data: null,       // last /api/history answer
   timer: null,
@@ -103,11 +103,9 @@ function fmtDur(s) {
   return `${m} min` + (s % 60 && s < 600 ? ` ${s % 60} s` : "");
 }
 
+// Appliance time zone and ISO format via app.js fmtTs() (#55).
 function fmtTime(ts, withDate) {
-  const d = new Date(ts * 1000);
-  return withDate
-    ? d.toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return fmtTs(ts, withDate ? "short" : "hm");
 }
 
 const TICK_STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400,
@@ -117,19 +115,17 @@ function timeTicks(x0, x1, width) {
   const want = Math.max(2, Math.floor(width / 110));
   const span = x1 - x0;
   const step = TICK_STEPS.find((s) => span / s <= want) || TICK_STEPS[TICK_STEPS.length - 1];
-  // Aligned to LOCAL time, so day ticks sit on midnight where the reader lives.
-  const off = new Date(x0 * 1000).getTimezoneOffset() * 60;
+  // Aligned to the APPLIANCE's wall clock, so day ticks sit on its midnight (#55).
+  const off = -tzOffsetAt(x0);
   const ticks = [];
   for (let tk = Math.ceil((x0 - off) / step) * step + off; tk <= x1; tk += step) ticks.push(tk);
   return { ticks, step };
 }
 
 function tickLabel(ts, step) {
-  const d = new Date(ts * 1000);
-  if (step >= 86400 || (d.getHours() === 0 && d.getMinutes() === 0 && step >= 3600)) {
-    return d.toLocaleDateString([], { day: "2-digit", month: "2-digit" });
-  }
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const p = tsParts(ts);
+  if (step >= 86400 || (p && p.h === 0 && p.mi === 0 && step >= 3600)) return fmtTs(ts, "day");
+  return fmtTs(ts, "hm");
 }
 
 // Index of the point closest to ts (points sorted by time), or -1.
@@ -211,6 +207,7 @@ function renderHistToolbar(d, sel) {
   // that always draws an empty panel is one more thing to wonder about.
   const metrics = ["runtime", "load", "charge"];
   if (histHasPower(d, sel)) metrics.push("power");
+  if (histHasVoltage(d, sel)) metrics.push("voltage");
   if (sel === "all") {
     // One measure at a time across all UPS devices: lines with different units in one
     // chart would only invite comparing them.
@@ -240,6 +237,27 @@ function renderHistToolbar(d, sel) {
 function histHasPower(d, sel) {
   const shown = sel === "all" ? d.ups : d.ups.filter((u) => u.id === sel);
   return shown.some((u) => u.points.some((p) => p[4] != null));
+}
+
+// The same for the input voltage (index 5, #52) — NUT devices only so far.
+function histHasVoltage(d, sel) {
+  const shown = sel === "all" ? d.ups : d.ups.filter((u) => u.id === sel);
+  return shown.some((u) => u.points.some((p) => p[5] != null));
+}
+
+// A voltage axis that frames the values instead of starting at 0, where 230 V would sit
+// as a flat line at the top and a 20 V sag would vanish.
+function voltRange(series) {
+  let lo = Infinity, hi = -Infinity;
+  for (const u of series) for (const p of u.points) {
+    if (p[5] == null) continue;
+    lo = Math.min(lo, p[5]); hi = Math.max(hi, p[5]);
+  }
+  if (!Number.isFinite(lo)) return { min: 0, max: 250 };
+  lo = Math.floor((lo - 5) / 10) * 10;
+  hi = Math.ceil((hi + 5) / 10) * 10;
+  if (hi - lo < 20) { lo -= 10; hi += 10; }
+  return { min: Math.max(0, lo), max: hi };
 }
 
 // --- rendering --------------------------------------------------------------------------
@@ -282,11 +300,15 @@ function histRender() {
   // Panels to draw: [{title, unit, max, series:[{u, idx, label, color, dashed}], bands}]
   const panels = [];
   const hasPower = histHasPower(d, sel);
+  const hasVoltage = histHasVoltage(d, sel);
   if (all) {
     // A stored choice of "power" falls back to runtime once no UPS in view has watts.
-    const m = hist.prefs.metric === "power" && !hasPower ? "runtime" : hist.prefs.metric;
-    const idx = { runtime: 1, charge: 2, load: 3, power: 4 }[m];
+    let m = hist.prefs.metric === "power" && !hasPower ? "runtime" : hist.prefs.metric;
+    if (m === "voltage" && !hasVoltage) m = "runtime";
+    const idx = { runtime: 1, charge: 2, load: 3, power: 4, voltage: 5 }[m];
     let max = m === "runtime" || m === "power" ? 0 : 100;
+    let min = 0;
+    if (m === "voltage") ({ min, max } = voltRange(shown));
     if (m === "runtime" || m === "power") {
       for (const u of shown) {
         for (const p of u.points) if (p[idx] != null) max = Math.max(max, p[idx]);
@@ -295,7 +317,7 @@ function histRender() {
       max = niceMax(max * 1.1);
     }
     panels.push({
-      title: t("hist.p." + m), max, h: narrow ? 220 : 280, bands: null,
+      title: t("hist.p." + m), min, max, h: narrow ? 220 : 280, bands: null,
       thresholds: m === "runtime" ? shown.filter((u) => u.threshold_runtime_min).map((u) => ({ v: u.threshold_runtime_min, color: colorOf(u) })) : [],
       series: shown.map((u) => ({ u, idx, label: u.name, color: colorOf(u) })),
     });
@@ -321,6 +343,13 @@ function histRender() {
       panels.push({
         title: t("hist.p.power"), max: niceMax(max * 1.1), h: narrow ? 120 : 150, bands: u,
         thresholds: [], series: [{ u, idx: 4, label: t("hist.m.power"), color: seriesVar(2), direct: false }],
+      });
+    }
+    if (hasVoltage && hist.prefs.voltage) {
+      const { min, max } = voltRange([u]);
+      panels.push({
+        title: t("hist.p.voltage"), min, max, h: narrow ? 120 : 150, bands: u,
+        thresholds: [], series: [{ u, idx: 5, label: t("hist.m.voltage"), color: seriesVar(3), direct: false }],
       });
     }
   }
@@ -349,7 +378,8 @@ function histRender() {
 
   let anyPoint = false;
   for (const p of panels) {
-    const Y = (v) => p.y + p.h - (Math.max(0, Math.min(p.max, v)) / p.max) * p.h;
+    const lo = p.min || 0;
+    const Y = (v) => p.y + p.h - ((Math.max(lo, Math.min(p.max, v)) - lo) / (p.max - lo)) * p.h;
     p.Y = Y;
     // Status bands behind the lines (one UPS only — "all" uses the strips below).
     if (p.bands) {
@@ -365,7 +395,7 @@ function histRender() {
     const title = svgEl("text", { x: L, y: p.y - 5, class: "htitle" }, svg);
     title.textContent = p.title;
     for (const f of [0, 0.25, 0.5, 0.75, 1]) {
-      const v = p.max * f;
+      const v = (p.min || 0) + (p.max - (p.min || 0)) * f;
       const yy = Y(v);
       svgEl("line", { x1: L, x2: L + PW, y1: yy, y2: yy, class: "hgrid" }, svg);
       const lab = svgEl("text", { x: L - 6, y: yy + 4, "text-anchor": "end", class: "haxis" }, svg);
@@ -484,6 +514,7 @@ function renderHistLegend(d, sel, shown, colorOf, hasMarks) {
     if (hist.prefs.load) item("ln", t("hist.m.load"), seriesVar(0));
     if (hist.prefs.charge) item("ln dashed", t("hist.m.charge"), seriesVar(1));
     if (hist.prefs.power && histHasPower(d, sel)) item("ln", t("hist.m.power"), seriesVar(2));
+    if (hist.prefs.voltage && histHasVoltage(d, sel)) item("ln", t("hist.m.voltage"), seriesVar(3));
   }
   // Only the states that actually occur in view: a legend of things that are not there
   // is one more thing to read.
@@ -523,7 +554,7 @@ function histShowAt(px) {
   tip.replaceChildren();
   const head = document.createElement("div");
   head.className = "tt-time";
-  head.textContent = new Date(ts * 1000).toLocaleString();
+  head.textContent = fmtTs(ts);
   tip.appendChild(head);
   const row = (value, label, color, dashed) => {
     const r = document.createElement("div");
@@ -547,7 +578,7 @@ function histShowAt(px) {
       const i = nearestIdx(s.u.points, ts);
       const pt = i >= 0 ? s.u.points[i] : null;
       const v = pt && Math.abs(pt[0] - ts) <= gapLimit ? pt[s.idx] : null;
-      const unit = s.idx === 1 ? " min" : s.idx === 4 ? " W" : " %";
+      const unit = s.idx === 1 ? " min" : s.idx === 4 ? " W" : s.idx === 5 ? " V" : " %";
       row(v == null ? "–" : v + unit, s.label, s.color, s.dashed);
       if (v != null) {
         const dot = svgEl("circle", { cx: g.X(pt[0]), cy: p.Y(v), r: 4, class: "hdot" }, g.dots);
@@ -641,18 +672,22 @@ function wireHistPointer(overlay) {
 }
 
 // --- free period (Von / Bis) ------------------------------------------------------------
-// <input type="datetime-local"> speaks local wall-clock time without a zone: built from
-// the local Date parts here, and read back with new Date(...), which also takes it as local.
+// <input type="datetime-local"> speaks wall-clock time without a zone. Here that is the
+// APPLIANCE's wall clock (#55), the same one every time on the page is shown in: built
+// from its parts, and read back by subtracting its offset at that moment.
 function toLocalInput(ts) {
-  const d = new Date(ts * 1000);
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  return fmtTs(ts, "minute").replace(" ", "T");
 }
 
 function fromLocalInput(value) {
   if (!value) return null;
-  const ms = new Date(value).getTime();
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  if (!m) return null;
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 1000;
+  // Twice, so a period that crosses a DST change lands on the offset of its own moment.
+  let ts = wall - tzOffsetAt(wall);
+  ts = wall - tzOffsetAt(ts);
+  return Number.isFinite(ts) ? Math.floor(ts) : null;
 }
 
 // The fields always show the period on screen — a preset, a zoom or a typed one alike.
@@ -703,6 +738,7 @@ function renderOutages(d) {
   $("h_noout").hidden = !!list.length;
   if (!list.length) return;
   const pct = (v) => (v == null ? "–" : v + " %");
+  const replayCells = [];
   for (const e of list) {
     const tr = document.createElement("tr");
     const cells = [
@@ -724,6 +760,11 @@ function renderOutages(d) {
       } else td.textContent = c;
       tr.appendChild(td);
     });
+    const rc = document.createElement("td");
+    rc.textContent = "–";
+    rc.title = t("hist.replayNone");
+    tr.appendChild(rc);
+    replayCells.push({ e, td: rc });
     tr.title = t("hist.zoomTo");
     tr.onclick = () => {
       // Some room either side, so the switch to battery and back is visible in context.
@@ -734,6 +775,59 @@ function renderOutages(d) {
     };
     tbody.appendChild(tr);
   }
+  histAttachReplays(replayCells);
+}
+
+// --- outage replay (#59) ------------------------------------------------------------------
+// The recorded outages are matched to the table rows by time and UPS: a row is one UPS's
+// stretch on battery, a recording is the whole outage it belongs to. Outages from before
+// 4.5.0 have no recording; their cell keeps the dash and says why.
+async function histAttachReplays(cells) {
+  if (!cells.length) return;
+  const from = Math.min(...cells.map((c) => c.e.start)) - 3600;
+  const to = Math.max(...cells.map((c) => c.e.end || c.e.start)) + 3600;
+  let recs;
+  try { recs = await api(`/api/history/outages?start=${from}&end=${to}`); } catch (_) { return; }
+  for (const { e, td } of cells) {
+    const end = e.end || e.start;
+    const rec = (recs || []).find((r) =>
+      r.started <= end + 120 && (r.ended == null || r.ended >= e.start - 120)
+      && (!r.ups.length || r.ups.includes(e.ups_id)));
+    if (!rec) continue;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn-ghost btn-sm";
+    b.innerHTML = `${svgIcon("i-play")} ${esc(t("hist.replay"))}`;
+    b.title = t("hist.replayTitle");
+    b.onclick = (ev) => { ev.stopPropagation(); histOpenReplay(rec); };
+    td.replaceChildren(b);
+    td.title = "";
+  }
+}
+
+let histReplayPlayer = null;
+
+async function histOpenReplay(rec) {
+  let data;
+  try { data = await api(`/api/history/outages/${rec.id}`); }
+  catch (e) { $("h_note").textContent = String(e.message || e); return; }
+  const box = $("h_replay");
+  box.hidden = false;
+  $("h_replay_title").textContent = t("hist.replayHead", { start: fmtTs(rec.started, "minute") });
+  $("h_replay_export").href = `/api/history/outages/${rec.id}?raw=1`;
+  $("h_replay_close").onclick = () => {
+    if (histReplayPlayer) histReplayPlayer.destroy();
+    histReplayPlayer = null;
+    box.hidden = true;
+  };
+  if (histReplayPlayer) histReplayPlayer.destroy();
+  const r = data.replay || {};
+  histReplayPlayer = mountOutagePlayer($("h_replay_out"), data, {
+    replay: true, start: r.started,
+    note: t("hist.replayNote", { version: r.version || "?" })
+      + (r.dry_run ? " " + t("hist.replayDry") : ""),
+  });
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // --- static wiring ---------------------------------------------------------------------------

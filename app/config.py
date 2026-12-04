@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import secrets
 import re
+from email.utils import formataddr, getaddresses
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Literal, Optional, Union
@@ -757,10 +758,108 @@ class WebhookConfig(BaseModel):
             return WebhookLevel.warning
 
 
+class EmailTls(str, Enum):
+    """How the connection to the mail server is secured (#46).
+
+    Every member needs a matching ``mailtls.<value>`` i18n key (tests/test_i18n.py).
+    """
+
+    starttls = "starttls"  # default: plain connect on 587, then STARTTLS
+    implicit = "implicit"  # TLS from the first byte, usually port 465
+    none = "none"          # unencrypted — only for a relay on the local network
+
+
+def _split_addresses(value) -> list[str]:
+    """Recipients as a list, from a list or one string separated by , ; or whitespace.
+
+    A string with a display name ("Ops Team <ops@example.com>") is split on , and ; only,
+    so the name stays with its address instead of becoming a recipient of its own.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        if "<" in value:
+            return [
+                formataddr((name, addr)) if name else addr
+                for name, addr in getaddresses([value.replace(";", ",")])
+                if addr
+            ]
+        value = re.split(r"[,;\s]+", value)
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(v).strip() for v in value if str(v).strip()]
+
+
+class EmailConfig(BaseModel):
+    """One e-mail notification target (#46), next to the webhooks.
+
+    SMTP was removed in 3.0.0 because it ran on the shutdown path. It is back as a target
+    that never is: notify() only queues a mail, and a background worker sends it with
+    retries (app/notify.py). A mail server that cannot be reached during an outage — the
+    network may be on battery too — costs that mail, never battery time.
+    """
+
+    id: str = ""
+    name: str = ""
+    enabled: bool = False
+    host: str = ""
+    port: int = Field(default=587, ge=1, le=65535)
+    tls: EmailTls = EmailTls.starttls
+    verify_tls: bool = True
+    username: str = ""
+    password: SecretStr = SecretStr("")
+    sender: str = ""
+    recipients: list[str] = Field(default_factory=list)
+    min_severity: WebhookLevel = WebhookLevel.warning
+    config_hints: bool = True
+
+    @property
+    def label(self) -> str:
+        return self.name or self.id or "E-mail"
+
+    @classmethod
+    def secret_fields(cls) -> dict[str, str]:
+        return {"password": ""}
+
+    @field_validator("recipients", mode="before")
+    @classmethod
+    def _normalise_recipients(cls, value):
+        return _split_addresses(value)
+
+    @field_validator("tls", mode="before")
+    @classmethod
+    def _normalise_tls(cls, value):
+        try:
+            return EmailTls(value)
+        except (ValueError, TypeError):
+            return EmailTls.starttls
+
+    @field_validator("min_severity", mode="before")
+    @classmethod
+    def _normalise_min_severity(cls, value):
+        try:
+            return WebhookLevel(value)
+        except (ValueError, TypeError):
+            return WebhookLevel.warning
+
+    def missing(self) -> str:
+        """What keeps an enabled target from sending, or ""."""
+        if not self.host.strip():
+            return "no mail server"
+        if not self.sender.strip():
+            return "no sender"
+        if not self.recipients:
+            return "no recipient"
+        return ""
+
+
 class Notifications(BaseModel):
     # Legacy configs (< 3.0.0) may still contain a ``smtp`` block; Pydantic ignores
-    # unknown keys, so it is dropped silently on load and gone after the next save.
+    # unknown keys, so it is dropped silently on load and gone after the next save. The
+    # e-mail targets of 4.5.0 (#46) live under ``email`` on purpose, so an old block can
+    # never be mistaken for one.
     webhooks: list[WebhookConfig] = Field(default_factory=list)
+    email: list[EmailConfig] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -1040,6 +1139,9 @@ class AppConfig(BaseModel):
         for w in self.notifications.webhooks:
             if w.enabled and not w.url.strip():
                 out.append(("Webhook", w.label, "no URL"))
+        for m in self.notifications.email:
+            if m.enabled and m.missing():
+                out.append(("E-mail", m.label, m.missing()))
         return out
 
     @staticmethod
@@ -1205,6 +1307,12 @@ def assign_webhook_ids(hooks: list[WebhookConfig]) -> None:
     _assign_unique_ids(hooks, lambda h, i: _slugify(h.name) if h.name else f"webhook{i}")
 
 
+def assign_email_ids(targets: list[EmailConfig]) -> None:
+    """And for the e-mail targets (#46), for the same reason: the password reconcile and
+    the delivery state are keyed on the id."""
+    _assign_unique_ids(targets, lambda m, i: _slugify(m.name) if m.name else f"email{i}")
+
+
 def _to_serialisable(cfg: AppConfig) -> dict:
     """Dump the model to plain types: reveal SecretStr, unwrap Enums (so YAML works)."""
 
@@ -1246,6 +1354,7 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
     # a single record: each overwrites the other's "last delivery", and the settings page
     # offers one of them the other's auth header.
     assign_webhook_ids(cfg.notifications.webhooks)
+    assign_email_ids(cfg.notifications.email)
     return cfg
 
 

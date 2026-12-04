@@ -104,6 +104,8 @@ CLUSTER_PROBE_STATUSES = (
 # cluster member needs (Sys.Audit: membership, quorum, HA state) and always count.
 FEATURE_CEPH = "ceph"
 FEATURE_GUESTS = "guests"
+# Corosync votes and the QDevice state: only site failover counts them (#57).
+FEATURE_SITES = "sites"
 
 
 @dataclass
@@ -194,9 +196,24 @@ class ClusterInfo:
     ha_index_read: bool = False
     shutdown_policy: str = ""
 
-    # Which nodes carry a Ceph MON, from the monmap in /cluster/ceph/status. Used only to
-    # advise on the shutdown order (MON nodes last) — never to reorder anything.
+    # Which nodes carry a Ceph MON, from the monmap in /cluster/ceph/status. Used to
+    # advise on the shutdown order (MON nodes last), and by site failover to tell whether
+    # the nodes that stay up keep the monitor majority (quorum_after).
     mon_nodes: list[str] = field(default_factory=list)
+
+    # Corosync votes per node, from the nodelist in /cluster/config/join. Empty when that
+    # could not be read, and quorum_after() then counts one vote per node — which is what
+    # almost every cluster has, and never more than it has.
+    node_votes: dict[str, int] = field(default_factory=dict)
+    # Whether this node's QDevice client reports a live connection to its qnetd. Only a
+    # connected QDevice casts a vote; "configured but disconnected", "none" and "could not
+    # read" all count as no vote, which can only make site failover more cautious.
+    qdevice_connected: bool = False
+    # Whether a QDevice is set up at all. Corosync counts its votes among the EXPECTED
+    # votes whether it is connected or not, so a disconnected one makes the majority
+    # harder to reach, not easier. A failed read counts as "set up" for the same reason.
+    qdevice_configured: bool = False
+    qdevice_state: str = ""  # as reported, for the diagnostics panel and the self-test
 
     # Every guest of the cluster, and whether that list is trustworthy. The second half is
     # not pedantry: /cluster/resources is permission-FILTERED, so a token without VM.Audit
@@ -338,7 +355,8 @@ def _record(info: ClusterInfo, path: str, value: str = "", err: Optional[str] = 
     )
 
 
-def mark_unneeded(info: ClusterInfo, *, want_ceph: bool, want_guests: bool) -> None:
+def mark_unneeded(info: ClusterInfo, *, want_ceph: bool, want_guests: bool,
+                  want_sites: bool = False) -> None:
     """Downgrade failed reads that no ticked option depends on to "unneeded".
 
     The reads run regardless of the options, and a token scoped to exactly what the
@@ -346,7 +364,7 @@ def mark_unneeded(info: ClusterInfo, *, want_ceph: bool, want_guests: bool) -> N
     turned the diagnostics panel orange over a privilege nothing uses (#39). Only "denied"
     and "error" move: an answered read stays what it is.
     """
-    wanted = {FEATURE_CEPH: want_ceph, FEATURE_GUESTS: want_guests}
+    wanted = {FEATURE_CEPH: want_ceph, FEATURE_GUESTS: want_guests, FEATURE_SITES: want_sites}
     for entry in info.probe:
         if (
             entry.status in ("denied", "error")
@@ -440,6 +458,121 @@ async def _read_cluster_status(client: httpx.AsyncClient, info: ClusterInfo) -> 
     else:
         # A standalone node answers with a single fake entry and no "cluster" record.
         _record(info, path, "standalone node (no cluster record)", absent=True)
+
+
+async def _read_votes(client: httpx.AsyncClient, info: ClusterInfo) -> None:
+    """Corosync votes per node and the QDevice state — what quorum_after() counts.
+
+    Both under Sys.Audit on "/", the privilege the membership read above already needs.
+    /cluster/config/nodes would be the obvious endpoint, but it lists names only; the join
+    information carries ``quorum_votes`` per node. A failed read leaves the defaults, and
+    the defaults are the cautious answer (one vote each, no QDevice vote).
+    """
+    path = "/cluster/config/join"
+    data, err = await _get(client, path)
+    nodelist = data.get("nodelist") if isinstance(data, dict) else None
+    if err or not isinstance(nodelist, list):
+        _record(info, path, err=err or "unexpected answer", feature=FEATURE_SITES)
+    else:
+        for entry in nodelist:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "")
+            try:
+                votes = int(entry.get("quorum_votes", 1))
+            except (TypeError, ValueError):
+                votes = 1
+            if name:
+                info.node_votes[name] = max(votes, 0)
+        _record(info, path, ", ".join(f"{n}={v}" for n, v in info.node_votes.items())
+                or "no nodes listed", feature=FEATURE_SITES)
+
+    # The QDevice status is whatever corosync-qdevice-tool reports, passed through as
+    # key/value pairs, and an empty object when no QDevice is set up on this node. Only an
+    # explicit "Connected" state counts: a QDevice that lost its qnetd casts no vote.
+    path = "/cluster/config/qdevice"
+    # Assumed until the answer says otherwise: not knowing must never read as "no QDevice"
+    # (quorum_after() would then count one expected vote too few).
+    info.qdevice_configured = True
+    data, err = await _get(client, path)
+    if err or not isinstance(data, dict):
+        _record(info, path, err=err or "unexpected answer", feature=FEATURE_SITES)
+        return
+    if not data:
+        info.qdevice_configured = False
+        _record(info, path, "no QDevice", absent=True, feature=FEATURE_SITES)
+        return
+    state = ""
+    for key, value in data.items():
+        if str(key).strip().casefold() == "state":
+            state = str(value).strip()
+            break
+    info.qdevice_state = state or "unknown"
+    info.qdevice_connected = state.casefold() == "connected"
+    _record(info, path, f"QDevice {info.qdevice_state}", feature=FEATURE_SITES)
+
+
+@dataclass
+class QuorumOutlook:
+    """Whether the nodes that stay up keep corosync quorum and the Ceph MON majority."""
+
+    corosync_ok: bool
+    mon_ok: bool
+    reason: str = ""  # what is lost, in words; empty when both hold
+    # The same facts as numbers, for a UI that words them in its own language (#58).
+    kept_votes: int = 0     # node votes that stay up, plus a connected QDevice's one
+    total_votes: int = 0    # every vote corosync expects, a set-up QDevice's included
+    mons_up: int = 0
+    mons_total: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return self.corosync_ok and self.mon_ok
+
+
+def quorum_after(info: ClusterInfo, staying: "set[str] | list[str]") -> QuorumOutlook:
+    """Would the nodes in ``staying`` keep the cluster quorate on their own? Pure.
+
+    ``staying`` are node names that stay up AND are online; everything else in
+    ``info.nodes`` counts as gone. Corosync needs more than half of the EXPECTED votes:
+    every node's, including nodes already offline, plus the QDevice's whenever one is set
+    up — connected or not. Proxmox sets a QDevice up with one vote on an even node count
+    (ffsplit) and with N-1 votes on an odd one (lms); the expected side counts that, the
+    side that stays up credits a connected QDevice with one vote only. Both err towards
+    "lost", which only ever means a full, prepared shutdown instead of a node left running
+    alone. Ceph needs more than half of its monitors; a MON whose name matches no node
+    (outside the cluster, a stretch tiebreaker) counts as up, as in the self-test.
+    """
+    staying = set(staying)
+    nodes = list(dict.fromkeys(list(info.nodes) + list(info.node_votes)))
+    votes = {n: info.node_votes.get(n, 1) for n in nodes}
+    total = sum(votes.values())
+    kept = sum(v for n, v in votes.items() if n in staying)
+    qdev_have = 1 if info.qdevice_connected else 0
+    qdev_expected = 0
+    if info.qdevice_configured or info.qdevice_connected:
+        qdev_expected = max(1, total - 1) if total % 2 else 1
+    # Strict majority of the expected votes.
+    corosync_ok = total == 0 or 2 * (kept + qdev_have) > total + qdev_expected
+    reasons: list[str] = []
+    if not corosync_ok:
+        reasons.append(
+            f"corosync quorum ({kept} of {total} node votes"
+            + (" plus the QDevice" if qdev_have
+               else ", with a QDevice that casts no vote" if qdev_expected else "")
+            + " would remain)"
+        )
+    mons = [m for m in info.mon_nodes if m]
+    node_set = set(nodes)
+    mons_up = [m for m in mons if m in staying or m not in node_set]
+    mon_ok = not mons or 2 * len(mons_up) > len(mons)
+    if not mon_ok:
+        reasons.append(f"the Ceph monitor majority ({len(mons_up)} of {len(mons)} MONs)")
+    return QuorumOutlook(
+        corosync_ok=corosync_ok, mon_ok=mon_ok, reason=" and ".join(reasons),
+        kept_votes=kept + qdev_have, total_votes=total + qdev_expected,
+        mons_up=len(mons_up), mons_total=len(mons),
+    )
 
 
 async def _read_ceph(client: httpx.AsyncClient, info: ClusterInfo) -> None:
@@ -699,9 +832,26 @@ async def _read_shutdown_policy(client: httpx.AsyncClient, info: ClusterInfo) ->
     )
 
 
+# The votes are read only where site failover counts them, and on a budget of their own:
+# two requests nothing but site failover needs must never be what pushes an inspection
+# past its deadline — that would read as "cluster not reachable", and the preparation
+# (HA disarm, Ceph flags) would not run at all.
+VOTES_BUDGET_S = 3.0
+
+
+async def _read_votes_bounded(client: httpx.AsyncClient, info: ClusterInfo) -> None:
+    try:
+        await asyncio.wait_for(_read_votes(client, info), timeout=VOTES_BUDGET_S)
+    except (asyncio.TimeoutError, TimeoutError):
+        # Whatever was read stands; the QDevice is assumed set up and silent.
+        info.qdevice_configured = True
+        _record(info, "/cluster/config/qdevice",
+                err=f"no answer within {VOTES_BUDGET_S:.0f}s", feature=FEATURE_SITES)
+
+
 async def _inspect(
     host: PveHostConfig, timeout: float, self_vmid: Optional[int], self_node: str,
-    hostname: str,
+    hostname: str, want_votes: bool = False,
 ) -> ClusterInfo:
     info = ClusterInfo()
     try:
@@ -711,6 +861,8 @@ async def _inspect(
             info.reachable = True
             if not info.is_cluster:
                 return info  # standalone: nothing else applies
+            if want_votes:
+                await _read_votes_bounded(client, info)
             await _read_ceph(client, info)
             await _read_guests(client, info)
             await _read_storages(client, info)
@@ -733,16 +885,18 @@ INSPECT_BUDGET_S = 12.0
 async def inspect(
     host: PveHostConfig, timeout: float = INSPECT_BUDGET_S, *,
     self_vmid: Optional[int] = None, self_node: str = "", hostname: str = "",
+    want_votes: bool = False,
 ) -> ClusterInfo:
     """Read-only inspection of the cluster this host belongs to.
 
     Never raises, never exceeds ``timeout`` by more than the grace — the same contract
     as targets.shutdown(), for the same reason. The default is a little above the ten
-    seconds elsewhere because this is nine requests, not six.
+    seconds elsewhere because this is nine requests, not six. ``want_votes`` adds the two
+    reads site failover needs (corosync votes, QDevice), bounded by VOTES_BUDGET_S.
     """
     try:
         return await asyncio.wait_for(
-            _inspect(host, timeout, self_vmid, self_node, hostname),
+            _inspect(host, timeout, self_vmid, self_node, hostname, want_votes),
             timeout=timeout + DEADLINE_GRACE_S,
         )
     except (asyncio.TimeoutError, TimeoutError):

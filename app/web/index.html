@@ -14,6 +14,10 @@
   <svg width="0" height="0" hidden aria-hidden="true">
     <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="18" r="2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 4 20 12 7 20 7 4"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/><line x1="12" y1="2" x2="12" y2="12"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
@@ -46,6 +50,7 @@
       <button data-view="dashboard" class="tab active"><svg class="icon"><use href="#i-dashboard"></use></svg> <span data-i18n="nav.dashboard">Dashboard</span></button>
       <!-- Only shown while the history is switched on (Settings -> System). -->
       <button data-view="history" class="tab" id="historyTab" hidden><svg class="icon"><use href="#i-chart"></use></svg> <span data-i18n="nav.history">History</span></button>
+      <button data-view="simulation" class="tab"><svg class="icon"><use href="#i-play"></use></svg> <span data-i18n="nav.simulation">Simulation</span></button>
       <button data-view="settings" class="tab"><svg class="icon"><use href="#i-settings"></use></svg> <span data-i18n="nav.settings">Settings</span></button>
     </nav>
 
@@ -150,13 +155,16 @@
         <div class="card-h">
           <h3 data-i18n="dash.events">Events</h3>
           <span class="actions">
+            <input id="evFilter" type="search" class="ev-filter" autocomplete="off"
+              placeholder="Filter: code, UPS, host …" data-i18n-placeholder="events.filter"
+              title="Shows only events whose code, text or UPS/host/cluster matches. A code prefix such as 32 finds every site-failover event." data-i18n-title="events.filterTitle">
             <button id="clearLogBtn" class="btn-ghost btn-sm"
               title="Irreversibly deletes all entries in the event log." data-i18n-title="dash.clearLogTitle">
               <svg class="icon"><use href="#i-trash"></use></svg> <span data-i18n="dash.clearLog">Clear log</span></button>
           </span>
         </div>
         <div class="table-wrap scroll">
-          <table class="events"><thead><tr><th data-i18n="dash.thTime">Time</th><th data-i18n="dash.thSeverity">Severity</th><th data-i18n="dash.thEvent">Event</th><th data-i18n="dash.thDetail">Detail</th></tr></thead>
+          <table class="events"><thead><tr><th data-i18n="dash.thTime">Time</th><th data-i18n="dash.thSeverity">Severity</th><th data-i18n="dash.thCode">Code</th><th data-i18n="dash.thEvent">Event</th><th data-i18n="dash.thDetail">Detail</th></tr></thead>
             <tbody id="d_events"></tbody></table>
         </div>
       </div>
@@ -233,12 +241,69 @@
               <th data-i18n="hist.colCharge">Lowest charge</th>
               <th data-i18n="hist.colLoad">Highest load</th>
               <th data-i18n="hist.colShutdown">Shutdown</th>
+              <th data-i18n="hist.colReplay">Replay</th>
             </tr></thead>
             <tbody></tbody>
           </table>
         </div>
         <p class="empty" id="h_noout" hidden data-i18n="hist.noOutages">No outage in this period.</p>
         <p class="help" data-i18n="hist.outagesHelp">A row is one stretch on battery. Click it to zoom the chart to that outage.</p>
+        <!-- Outage replay (#59): the recorded decisions, played back with the simulation's player. -->
+        <div id="h_replay" class="h-replay" hidden>
+          <div class="card-h"><h3 id="h_replay_title"></h3>
+            <span class="actions">
+              <a id="h_replay_export" class="btn btn-ghost btn-sm" download data-i18n="hist.replayExport">Export recording (JSON)</a>
+              <button id="h_replay_close" class="btn-ghost btn-sm" data-i18n="hist.replayClose">Close</button>
+            </span></div>
+          <div id="h_replay_out"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SIMULATION (#58): pick what loses power, watch the decisions play out. Drawn by
+         simulate.js; the same player shows recorded outages in the History tab (#59). -->
+    <section id="simulation" hidden>
+      <div class="card" id="d_sim_card">
+        <div class="card-h"><h3><svg class="icon"><use href="#i-play"></use></svg> <span data-i18n="sim.title">Simulate an outage</span></h3>
+          <a class="doclink" href="/manual.html#simulation" data-manual="simulation" target="_blank" rel="noopener" title="Read in the manual: Simulating an outage" data-i18n-title="sim.doc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
+        <p class="help" data-i18n="sim.help">The real shutdown logic, run in a sandbox: start the clock, switch the UPS devices whenever you like, and watch what the appliance would do. Nothing is sent to any host and nothing is logged.</p>
+        <div id="simScenario" class="sim-form"></div>
+        <div class="sim-actions">
+          <button id="simRunBtn" class="btn-warn"><svg class="icon"><use href="#i-play"></use></svg> <span data-i18n="sim.start">Start simulation</span></button>
+          <div id="simLive" class="sim-live" hidden>
+            <span id="simClock" class="sim-clock">T+0:00</span>
+            <button id="simPauseBtn" class="btn-ghost btn-sm"></button>
+            <div id="simRate" class="hseg" role="group">
+              <button type="button" class="hseg-btn" data-speed="10">10×</button>
+              <button type="button" class="hseg-btn" data-speed="60">60×</button>
+              <button type="button" class="hseg-btn" data-speed="300">300×</button>
+            </div>
+            <button id="simNextBtn" class="btn-ghost btn-sm"><svg class="icon"><use href="#i-skip"></use></svg> <span data-i18n="sim.next">Next event</span></button>
+            <button id="simPlus1" class="btn-ghost btn-sm">+1 min</button>
+            <button id="simPlus5" class="btn-ghost btn-sm">+5 min</button>
+            <button id="simResetBtn" class="btn-ghost btn-sm"><svg class="icon"><use href="#i-reset"></use></svg> <span data-i18n="sim.restart">Start over</span></button>
+            <button id="simEndBtn" class="btn-ghost btn-sm"><svg class="icon"><use href="#i-stop"></use></svg> <span data-i18n="sim.end">End simulation</span></button>
+          </div>
+        </div>
+        <div class="sim-actions sim-actions-presets">
+          <span class="sim-presets-label muted" data-i18n="sim.presets">Presets:</span>
+          <div id="simPresets" class="sim-presets"></div>
+          <span id="simStatus" class="muted"></span>
+        </div>
+        <div class="sim-player">
+          <div id="simWarnings" class="sim-warnings"></div>
+          <svg id="simTopo" class="topo sim" width="100%"></svg>
+          <div id="simChips" class="sim-chips"></div>
+          <div class="sim-log-head"><h4 data-i18n="sim.log">What the appliance would write</h4>
+            <button id="simBackLive" class="btn-ghost btn-sm" hidden data-i18n="sim.backLive">Back to now</button></div>
+          <ol id="simSteps" class="sim-steps"></ol>
+          <h4 data-i18n="sim.why.title">Why each host</h4>
+          <div class="table-wrap"><table class="sim-why">
+            <thead><tr><th data-i18n="sim.why.host">Host</th><th data-i18n="sim.why.feeds">Fed by</th>
+              <th data-i18n="sim.why.result">Result</th><th data-i18n="sim.why.reason">Reason</th></tr></thead>
+            <tbody id="simWhy"></tbody></table></div>
+          <p class="help" data-i18n="sim.note">Runs armed, as a real outage would (dry-run is ignored here). A UPS on battery drains linearly from the runtime it reports now and reports “battery low” with two minutes left; back on mains it recovers. Cluster facts come from the last self-test. The lines above are the events the appliance would write — the same codes as in the event log.</p>
+        </div>
       </div>
     </section>
 
@@ -379,6 +444,12 @@
           <div class="row" style="margin-top:12px;align-items:center">
             <button id="addWebhookBtn" class="btn-ghost btn-sm" style="flex:0 0 auto" data-i18n="notif.addWebhook">+ Webhook</button>
           </div>
+          <!-- E-mail targets (#46): queued and sent in the background, never on the shutdown path. -->
+          <h4 style="margin-top:16px" data-i18n="mail.title">E-mail</h4>
+          <div id="emailList"></div>
+          <div class="row" style="margin-top:12px;align-items:center">
+            <button id="addEmailBtn" class="btn-ghost btn-sm" style="flex:0 0 auto" data-i18n="mail.add">+ E-mail</button>
+          </div>
         </details>
       </div>
 
@@ -492,5 +563,7 @@
   <script src="/i18n.js"></script>
   <script src="/app.js"></script>
   <script src="/history.js"></script>
+  <script src="/simulate.js"></script>
+  <script src="/email.js"></script>
 </body>
 </html>

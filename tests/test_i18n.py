@@ -262,3 +262,33 @@ def test_selftest_interval_options_match_the_backend():
     assert block, "selftest_interval_min <select> not found in index.html"
     values = [int(v) for v in re.findall(r'value="(\d+)"', block.group(1))]
     assert values == list(SELFTEST_INTERVALS)
+
+
+def test_email_tls_keys_exist_in_both_dictionaries():
+    from app.config import EmailTls
+
+    kinds = [m.value for m in EmailTls]
+    missing = _both_dictionaries_define("mailtls.", kinds)
+    assert not missing, f"encryption modes without a dictionary entry: {missing}"
+
+
+def test_every_script_uses_only_known_keys():
+    """app.js is checked above; the other scripts (history, simulation, e-mail) too."""
+    en = set(dict_keys("en.js"))
+    for name in ("history.js", "simulate.js", "email.js"):
+        src = (WEB / name).read_text(encoding="utf-8")
+        used = {k for k in T_CALL_RE.findall(src) if not k.endswith(".")}
+        assert used <= en, f"{name} references unknown keys: {sorted(used - en)}"
+
+
+def test_every_simulation_step_kind_has_a_text():
+    """The player words each step by its kind (sim.step.<kind>), simulation and replay."""
+    import re
+
+    # Since the simulation runs the real engine, both views get their steps from
+    # trace.to_steps() — one place that names every kind.
+    src = (WEB.parent / "trace.py").read_text(encoding="utf-8")
+    kinds = set(re.findall(r'snap\(\s*[^,]+,\s*"([a-z_]+)"', src)) | {"end"}
+    assert {"event", "restart", "end"} <= kinds, kinds
+    missing = _both_dictionaries_define("sim.step.", sorted(kinds))
+    assert not missing, f"step kinds without a text: {missing}"
