@@ -697,6 +697,8 @@ const DEFAULT_PORTS = { snmp: 161, nut: 3493 };
 // Must match config.HostType; tests/test_i18n.py keeps the labels in both dictionaries.
 const HOST_TYPES = [["pve", t("htype.pve")], ["pbs", t("htype.pbs")]];
 const HOST_DEFAULT_PORTS = { pve: 8006, pbs: 8007 };
+// UPS power-off (#45): the allowlist, nothing else is offered.
+const POWER_OFF_CMDS = [["shutdown.return", "shutdown.return"], ["driver.killpower", "driver.killpower"]];
 const TRISTATE = [["", t("tristate.global")], ["on", t("tristate.on")], ["off", t("tristate.off")]];
 // Order and values mirror config.WebhookFormat / WebhookLevel (tests/test_i18n.py checks it).
 const WEBHOOK_FORMATS = [["json", t("whfmt.json")], ["teams", t("whfmt.teams")], ["text", t("whfmt.text")], ["slack", t("whfmt.slack")], ["discord", t("whfmt.discord")], ["ntfy", t("whfmt.ntfy")], ["custom", t("whfmt.custom")]];
@@ -762,6 +764,7 @@ function renderUps(list) {
 function addUpsCard(u, open) {
   u = u || {};
   const ov = u.overrides || {};
+  const po = u.power_off || {};
   const id = u.id || nextUpsId();
   const div = document.createElement("details");
   div.className = "ups-cfg";
@@ -807,6 +810,21 @@ function addUpsCard(u, open) {
         <label title="${esc(t("cfg.nutPwTitle"))}">${esc(t("cfg.nutPw"))} <input class="u_nut_pass" type="password" autocomplete="new-password" placeholder="${esc(nutPh)}" /></label>
       </div>
       <p class="muted" style="margin:.15rem 0 0">${esc(t("cfg.nutHint"))}</p>
+      <details class="u_poff">
+        <summary>${esc(t("cfg.poffSummary"))} <span class="muted">${esc(t("cfg.poffOff"))}</span></summary>
+        <p class="help">${esc(t("cfg.poffHelp"))}</p>
+        <div class="row">
+          <label class="chkline" title="${esc(t("cfg.poffEnabledTitle"))}"><input class="u_poff_on" type="checkbox" ${po.enabled ? "checked" : ""} /> ${esc(t("cfg.poffEnabled"))}</label>
+          <label title="${esc(t("cfg.poffCmdTitle"))}">${esc(t("cfg.poffCmd"))} <select class="u_poff_cmd">${opts(POWER_OFF_CMDS, po.command || "shutdown.return")}</select></label>
+          <label title="${esc(t("cfg.poffDelayTitle"))}">${esc(t("cfg.poffDelay"))} <input class="u_poff_delay" type="number" min="10" max="3600" value="${po.delay_s ?? 180}" /></label>
+        </div>
+        <div class="row" style="margin:0;align-items:center">
+          <button class="btn-ghost btn-sm u_poff_check" style="flex:0 0 auto">${esc(t("cfg.poffCheck"))}</button>
+          <button class="btn-ghost btn-sm u_poff_test" style="flex:0 0 auto" hidden>${esc(t("cfg.poffTest"))}</button>
+          <span class="muted u_poff_msg"></span>
+        </div>
+        <pre class="u_poff_cmds" hidden style="white-space:pre-wrap;font-family:monospace;font-size:.85em"></pre>
+      </details>
     </div>
     <div class="row u_tuning">
       <label title="${esc(t("cfg.timeoutTitle"))}">${esc(t("cfg.timeout"))} <input class="u_timeout" type="number" step="0.5" min="0.5" value="${u.timeout_s ?? 3}" /></label>
@@ -868,6 +886,8 @@ function addUpsCard(u, open) {
   div.querySelector(".u_name").oninput = () => { updSum(); renderHostUpsCheckboxes(); drawConfigTopology(); };
   div.querySelector(".u_host").oninput = updSum;
   div.querySelector(".u_test").onclick = () => testUps(div);
+  div.querySelector(".u_poff_check").onclick = (e) => { e.preventDefault(); checkPowerOff(div); };
+  div.querySelector(".u_poff_test").onclick = (e) => { e.preventDefault(); testPowerOff(div); };
   div.querySelector(".u_del").onclick = () => { div.remove(); renderHostUpsCheckboxes(); drawConfigTopology(); };
   $("upsList").appendChild(div);
   toggleVer();
@@ -905,6 +925,11 @@ function upsFromCard(div) {
       ups_name: q(".u_ups_name").value.trim(),
       username: q(".u_nut_user").value.trim(),
       password: np === "" ? SECRET_PLACEHOLDER : np,
+      power_off: {
+        enabled: q(".u_poff_on").checked,
+        command: q(".u_poff_cmd").value,
+        delay_s: Number(q(".u_poff_delay").value || 180),
+      },
     });
   }
   const comm = q(".u_community").value, ap = q(".u_v3_auth_pass").value, pp = q(".u_v3_priv_pass").value;
@@ -968,6 +993,33 @@ async function testUps(div) {
       wrap.classList.toggle("help", !trouble);
     }
   } catch (e) { msg.textContent = "✗ " + e.message; wrap.hidden = true; }
+}
+
+// UPS power-off (#45): show LIST CMD, and offer the test only where the backend says it
+// can run (shutdown.stop listed and ups.timer.shutdown published).
+async function checkPowerOff(div) {
+  const msg = div.querySelector(".u_poff_msg");
+  const pre = div.querySelector(".u_poff_cmds");
+  const btn = div.querySelector(".u_poff_test");
+  msg.textContent = t("msg.testing");
+  btn.hidden = true;
+  try {
+    const r = await api("/api/test/ups/power-off/check", "POST", upsFromCard(div));
+    msg.textContent = r.message;
+    pre.textContent = t("cfg.poffListCmd") + "\n" + ((r.commands || []).join("\n") || "—");
+    pre.hidden = false;
+    btn.hidden = !r.test_available;
+  } catch (e) { msg.textContent = "✗ " + e.message; pre.hidden = true; }
+}
+
+async function testPowerOff(div) {
+  if (!confirm(t("confirm.powerOffTest"))) return;
+  const msg = div.querySelector(".u_poff_msg");
+  msg.textContent = t("msg.testing");
+  try {
+    const r = await api("/api/test/ups/power-off", "POST", upsFromCard(div));
+    msg.textContent = (r.ok ? "✓ " : "✗ ") + r.message;
+  } catch (e) { msg.textContent = "✗ " + e.message; }
 }
 
 // "3 polls" says nothing on its own — spell out what it means in seconds at the current

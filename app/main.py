@@ -723,14 +723,7 @@ async def api_test_ups(incoming: dict):
     readable on its own), the probe says which object is to blame and which triggers the
     device cannot feed at all.
     """
-    assert engine is not None
-    incoming = dict(incoming)
-    existing_ups = {u.id: u for u in engine.cfg.ups}
-    _reconcile_ups_secrets(incoming, existing_ups.get(incoming.get("id")))
-    try:
-        cfg = _ups_model(incoming).model_validate(incoming)
-    except Exception as exc:  # noqa: BLE001 - validation error -> 400
-        raise HTTPException(status_code=400, detail=f"Invalid UPS settings: {exc}")
+    cfg = _ups_from_form(incoming)
     state = await sources.poll(cfg)
     diag = await sources.probe(cfg)
     # Only the two together show an agent that chokes on multi-object requests (#40).
@@ -756,6 +749,43 @@ async def api_test_ups(incoming: dict):
             "missing_triggers": diag.missing_triggers,
         },
     }
+
+
+def _ups_from_form(incoming: dict) -> UpsBase:
+    """The submitted UPS settings, masked secrets reconciled by UPS id; 400 if invalid."""
+    assert engine is not None
+    incoming = dict(incoming)
+    existing_ups = {u.id: u for u in engine.cfg.ups}
+    _reconcile_ups_secrets(incoming, existing_ups.get(incoming.get("id")))
+    try:
+        return _ups_model(incoming).model_validate(incoming)
+    except Exception as exc:  # noqa: BLE001 - validation error -> 400
+        raise HTTPException(status_code=400, detail=f"Invalid UPS settings: {exc}")
+
+
+@app.post("/api/test/ups/power-off/check", dependencies=[Depends(require_auth)])
+async def api_test_power_off_check(incoming: dict):
+    """LIST CMD of the submitted NUT UPS and whether the power-off test can run (#45)."""
+    return asdict(await sources.power_off_check(_ups_from_form(incoming)))
+
+
+@app.post("/api/test/ups/power-off", dependencies=[Depends(require_auth)])
+async def api_test_power_off(incoming: dict):
+    """The power-off test: a long countdown, checked and stopped again (#45).
+
+    Refused during an outage: a countdown on a UPS that is really on battery is not a test.
+    """
+    assert engine is not None
+    cfg = _ups_from_form(incoming)
+    if engine.outage_active():
+        raise HTTPException(status_code=409, detail="Not during an outage.")
+    res = await sources.power_off_test(cfg)
+    db.log_event(
+        EV.UPS_POWER_OFF_TEST(f"UPS {cfg.label}: power-off test", ups=cfg.id),
+        res.message,
+        db.INFO if res.ok else (db.CRITICAL if res.stopped is False else db.WARNING),
+    )
+    return asdict(res)
 
 
 @app.post("/api/test/snmp", dependencies=[Depends(require_auth)])
