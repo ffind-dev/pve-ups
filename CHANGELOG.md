@@ -10,6 +10,15 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+### Added
+- **Optional UPS power-off for NUT UPS devices** (#45), off by default: once every enabled
+  host a UPS feeds has accepted its shutdown (right after `this_host`, or after the last
+  stage), PVE-UPS sets `ups.delay.shutdown`, reads it back and sends `shutdown.return` or
+  `driver.killpower`, verified by command tracking or `ups.timer.shutdown`. If mains returns
+  before the cut while PVE-UPS still runs, it sends `shutdown.reboot`. Dry-run and the
+  simulations only log what they would send. The UPS form shows the UPS's `LIST CMD` and
+  offers a countdown test where the UPS supports `shutdown.stop`. New events 1020–1026.
+
 ## [4.5.1] - 2026-12-04
 
 A fix release for installations set up after 4.5.0 shipped: a dependency released the same

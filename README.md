@@ -36,8 +36,8 @@ rather than replacing it:
   SNMP v1/v2c/v3 (pure-Python, no net-snmp), automatically switching to a vendor MIB where
   the standard falls short (APC PowerNet, CyberPower), or any existing NUT server as a
   read-only client.
-- **NUT stays a driver, never the brain** — PVE-UPS only ever reads variables from `upsd`.
-  No `upsmon`, no `upssched`, no shutdown scripts: the thresholds, the host policy and the
+- **NUT stays a driver, never the brain** — PVE-UPS reads variables from `upsd` (and, only
+  if you switch on the optional UPS power-off, sends that one command). No `upsmon`, no `upssched`, no shutdown scripts: the thresholds, the host policy and the
   decision stay in the appliance, where you can see them.
 
 ## Screenshots
@@ -279,7 +279,7 @@ from Proxmox VE and explain the commands above:
     AP9617/AP9618/AP9619), and **CyberPower** (CPS-MIB, RMCARD family), read one value per
     request for cards that do not answer a request for several values at once. Picked
     automatically per UPS; selectable by hand.
-  - **NUT server** (TCP 3493) as a read-only client — for UPS devices without a network
+  - **NUT server** (TCP 3493) as a client — for UPS devices without a network
     card. Works with the UPS server built into a Synology/QNAP/TrueNAS NAS, a Raspberry
     Pi, OPNsense, or a NUT install on a Proxmox host. QNAP and Synology prescribe their own
     values (QNAP: UPS name `qnapups`, user `admin`, password `123456`; Synology: UPS name
@@ -395,6 +395,46 @@ from Proxmox VE and explain the commands above:
   battery countdown.
 - The app runs **unprivileged**; a slim privileged companion applies updates and
   NTP/timezone changes. Secrets never leave the appliance via the API.
+
+## UPS power-off (NUT, optional)
+
+Off by default, per UPS, in the NUT part of the UPS form. When on, PVE-UPS tells the UPS to
+switch its output off once the hosts it feeds are down, so the UPS can power them on again
+when mains returns (with the BIOS set to power on after AC loss).
+
+- **When:** right after the `this_host` shutdown was accepted, never before; without a
+  `this_host`, after the last stage. Only when every enabled host that UPS feeds (empty
+  `ups_ids` = every UPS) accepted its shutdown — otherwise nothing is sent and a critical
+  event says why. At most once per UPS and outage; bounded to a few seconds.
+- **What:** `shutdown.return` (preferred: off after the delay, back on with mains) or
+  `driver.killpower` (NUT 2.8.1+, needs `allow_killpower` in `ups.conf`). The delay is an
+  explicit setting: PVE-UPS sets `ups.delay.shutdown`, reads it back, and sends nothing if
+  the driver keeps a shorter value. The result is verified with upsd's command tracking
+  where available, otherwise with `ups.timer.shutdown`. `load.off*` and `shutdown.stayoff`
+  are never sent: they leave the output off.
+- **Mains back before the cut:** if PVE-UPS is still running (no `this_host` on that UPS),
+  it sends `shutdown.reboot` so the output comes back whatever mains does. It never
+  cancels the cut with `shutdown.stop`: the hosts are already off and would stay off.
+  **With `this_host`, PVE-UPS is gone by then, so the UPS's own behaviour decides** — some
+  units cut the output and come back on mains by themselves, others stay off.
+- **Dry-run, "Simulate shutdown" and the outage simulation never send anything**; they log
+  "would send …".
+- **Test button:** "Check UPS commands" shows `LIST CMD`. The test is offered only if the
+  UPS lists `shutdown.return` and `shutdown.stop` and the driver publishes
+  `ups.timer.shutdown`: it starts a 300 s countdown, checks that it runs and stops it again
+  (retried), after a confirmation, and logs the result. Not available during an outage.
+- **upsd user:** use a dedicated one with only the commands it needs, not `all`:
+
+  ```
+  [pveups]
+      password = change-me
+      instcmds = shutdown.return shutdown.stop
+      # only if ups.delay.shutdown is not already set in ups.conf:
+      actions = SET
+  ```
+
+  Add `shutdown.reboot` to `instcmds` for the mains-returns case, or `driver.killpower`
+  if you use that command.
 
 ## Default triggers
 
