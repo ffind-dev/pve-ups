@@ -251,6 +251,24 @@ async def test_not_sent_when_this_host_fails():
     assert io.calls == []
 
 
+async def test_a_ups_not_feeding_this_host_still_waits_for_it():
+    # B's only host is down, but this_host (fed by A) has not been told yet: B waits.
+    io = RecIO()
+    eng, events = _engine(
+        [_h("pve01", ups_ids=["b"]), _h("self", ups_ids=["a"], this_host=True)],
+        ups=("a", "b"), io=io,
+    )
+    _mains(eng, "a")
+    _low(eng, "b")
+    await eng._evaluate()
+    assert io.order == ["pve01"] and io.calls == []
+    assert not [c for c, _, _ in events if c == 1022]
+    _low(eng, "a")
+    await eng._evaluate()
+    assert io.order[:2] == ["pve01", "self"]
+    assert sorted(io.calls) == [("a", "shutdown.return"), ("b", "shutdown.return")]
+
+
 async def test_without_this_host_sent_after_the_last_stage():
     io = RecIO()
     eng, _ = _engine([_h("pve01", order=1), _h("pve02", order=2)], io=io)

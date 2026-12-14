@@ -412,7 +412,7 @@ when mains returns (with the BIOS set to power on after AC loss).
   the driver keeps a shorter value. The result is verified with upsd's command tracking
   where available, otherwise with `ups.timer.shutdown`. `load.off*` and `shutdown.stayoff`
   are never sent: they leave the output off.
-- **Mains back before the cut:** if PVE-UPS is still running (no `this_host` on that UPS),
+- **Mains back before the cut:** if PVE-UPS is still running (no `this_host` configured),
   it sends `shutdown.reboot` so the output comes back whatever mains does. It never
   cancels the cut with `shutdown.stop`: the hosts are already off and would stay off.
   **With `this_host`, PVE-UPS is gone by then, so the UPS's own behaviour decides** — some

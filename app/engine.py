@@ -4227,16 +4227,18 @@ class Engine:
     async def _maybe_power_off(self) -> None:
         """Power off each opted-in UPS once every enabled host it feeds is down (#45).
 
-        Runs right after the last stage of a sweep. A UPS that feeds the ``this_host``
-        therefore goes right after that host accepted its shutdown, never before. A UPS
-        whose hosts are still being shut down (or retried) waits for a later poll — unless
-        the appliance itself is going down, when there is no later poll: then it is decided
-        now. Anything short of "every host it feeds is down" is a CRITICAL event and no
+        Runs right after the last stage of a sweep. With a ``this_host``, every UPS waits
+        until that host accepted its shutdown, never before; then each is decided at once,
+        since there is no later poll. Without one, a UPS whose hosts are still being shut
+        down (or retried) waits for a later poll. Anything short of "every host it feeds is down" is a CRITICAL event and no
         command, because cutting the output would take a running host with it.
         """
-        appliance_going = any(
-            h.enabled and h.this_host and self._host_down(h) for h in self.cfg.hosts
-        )
+        this_hosts = [h for h in self.cfg.hosts if h.enabled and h.this_host]
+        appliance_going = any(self._host_down(h) for h in this_hosts)
+        if this_hosts and not appliance_going:
+            # With a this_host, no UPS goes before it accepted its shutdown, not even one
+            # that does not feed it (#45 point 2).
+            return
         due = []
         for u in self.cfg.ups:
             po = getattr(u, "power_off", None)
