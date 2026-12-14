@@ -29,7 +29,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from . import cluster, engine as engine_mod, trace
+from . import cluster, engine as engine_mod, nut, trace
 from .config import HostConfig, Notifications, PveHostConfig
 from .ups import UpsState
 
@@ -109,6 +109,10 @@ class SandboxIO(engine_mod.EngineIO):
 
     def prune(self) -> None:
         return None
+
+    async def power_off(self, ups, command: str):
+        # The engine logs "would send" in a sandbox and never gets here; kept total anyway.
+        return nut.PowerOffResult(False, "not available in a simulation")
 
 
 class SimSession:

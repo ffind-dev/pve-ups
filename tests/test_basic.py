@@ -11218,7 +11218,7 @@ def test_engine_reaches_the_outside_world_only_through_its_io():
     io_calls = {("targets", "shutdown"), ("targets", "test_connection"),
                 ("targets", "verify_node"), ("cluster", "inspect"), ("cluster", "prepare"),
                 ("cluster", "restore"), ("cluster", "online_nodes"), ("notify", "notify"),
-                ("db", "log_event"), ("db", "prune")}
+                ("db", "log_event"), ("db", "prune"), ("sources", "power_off")}
     engine_cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Engine")
     bad = []
     for node in ast.walk(engine_cls):

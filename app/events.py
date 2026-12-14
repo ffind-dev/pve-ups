@@ -116,6 +116,13 @@ _ev(1014, "UPS_UNREACHABLE_LATCHED", "UPS unreachable — trigger stays latched"
 _ev(1015, "UPS_UNREACHABLE_COUNTDOWN_HOLD", "UPS unreachable — restored countdown on hold")
 _ev(1016, "UPS_UNREACHABLE_COUNTDOWN_CONTINUES", "UPS unreachable — countdown continues")
 _ev(1017, "UPS_UNREACHABLE_PROLONGED", "UPS unreachable — shutdown on prolonged loss")
+_ev(1020, "UPS_POWER_OFF_SENT", "UPS output power-off sent")
+_ev(1021, "UPS_POWER_OFF_FAILED", "UPS output power-off failed")
+_ev(1022, "UPS_POWER_OFF_WITHHELD", "UPS output power-off withheld")
+_ev(1023, "UPS_POWER_OFF_DRY_RUN", "Dry-run: UPS output power-off would be sent")
+_ev(1024, "UPS_POWER_CYCLE_SENT", "Mains back before the cut — UPS power cycle sent")
+_ev(1025, "UPS_POWER_CYCLE_FAILED", "Mains back before the cut — no power cycle")
+_ev(1026, "UPS_POWER_OFF_TEST", "UPS power-off test")
 
 # --- 2xxx hosts and the shutdown ------------------------------------------------------
 _ev(2001, "HOST_SHUTDOWN_SENT", "Shutdown sent to a host")
