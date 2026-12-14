@@ -240,12 +240,37 @@ class SnmpConfig(UpsBase):
         return self
 
 
+class NutPowerOff(BaseModel):
+    """Optional last step of a shutdown: tell the UPS to switch its output off (#45).
+
+    Off by default. When on, the engine sends ``command`` once per outage, after every
+    enabled host this UPS feeds has accepted its shutdown, with ``ups.delay.shutdown``
+    set to ``delay_s`` first. ``shutdown.return`` brings the output back when mains
+    returns; ``driver.killpower`` (NUT 2.8.1+, needs ``allow_killpower``) lets the driver
+    pick its own sequence. Commands that leave the output off for good are not offered.
+    """
+
+    enabled: bool = False
+    command: Literal["shutdown.return", "driver.killpower"] = "shutdown.return"
+    # Seconds the UPS waits before cutting the output. Has to cover the slowest host it
+    # feeds; nothing here can know that time, so it is the operator's explicit setting.
+    delay_s: int = 180
+
+    _corrections: list[str] = PrivateAttr(default_factory=list)
+
+    @model_validator(mode="after")
+    def _repair_ranges(self) -> "NutPowerOff":
+        _repair(self, "delay_s", lo=10, hi=3600)
+        return self
+
+
 class NutConfig(UpsBase):
     """A UPS read from a Network UPS Tools server (``upsd``) over TCP.
 
-    We are a read-only client: PVE-UPS never runs ``upsmon`` and never hands the
-    shutdown decision to NUT. Any existing upsd works — a NAS with its built-in UPS
-    server, a Raspberry Pi, or the driver bundled with this appliance.
+    PVE-UPS never runs ``upsmon`` and never hands the shutdown decision to NUT. Any
+    existing upsd works — a NAS with its built-in UPS server, a Raspberry Pi, or the
+    driver bundled with this appliance. It only reads, unless ``power_off`` is switched
+    on: then it also sends the one power-off command at the end of a shutdown (#45).
     """
 
     type: Literal["nut"] = "nut"
@@ -257,6 +282,8 @@ class NutConfig(UpsBase):
     username: str = ""
     password: SecretStr = SecretStr("")
     timeout_s: float = 3.0
+    # Optional UPS output power-off at the end of a shutdown (#45); off by default.
+    power_off: NutPowerOff = NutPowerOff()
 
     @property
     def configured(self) -> bool:
@@ -275,6 +302,7 @@ class NutConfig(UpsBase):
     def _repair_ranges(self) -> "NutConfig":
         _repair(self, "port", lo=1, hi=65535)
         _repair(self, "timeout_s", lo=0.5)
+        self._corrections += [f"power_off.{c}" for c in self.power_off._corrections]
         return self
 
 

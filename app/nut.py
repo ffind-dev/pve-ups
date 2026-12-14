@@ -4,10 +4,15 @@ Reads a UPS from any ``upsd`` over TCP (default port 3493) — a NAS with its bu
 server, a Raspberry Pi, an existing NUT box, or the driver bundled with this appliance.
 That covers USB and serial UPS devices, which have no SNMP card to talk to.
 
-We are strictly a *read-only client*: PVE-UPS never runs ``upsmon``, never registers as a
-NUT primary/secondary and never lets NUT decide anything. NUT is used as a device driver;
-the shutdown logic, the thresholds and the host policy stay here. Only ``LIST VAR`` is
-ever sent, so a compromised appliance cannot command the UPS.
+PVE-UPS never runs ``upsmon``, never registers as a NUT primary/secondary and never lets
+NUT decide anything. NUT is used as a device driver; the shutdown logic, the thresholds and
+the host policy stay here. Polling only ever sends ``LIST VAR``.
+
+The one exception is the optional UPS power-off (#45), off by default: at the end of a
+shutdown it sets ``ups.delay.shutdown`` and sends one allowlisted instant command
+(``shutdown.return`` or ``driver.killpower``; ``shutdown.reboot`` only when mains returns
+before the cut; ``shutdown.stop`` only in the manual test). That needs a upsd user with
+``instcmds`` rights — without one, upsd refuses and the appliance stays read-only.
 
 The protocol is a plain line-based TCP dialogue, so no extra dependency is needed:
 
@@ -29,6 +34,7 @@ import asyncio
 import logging
 import math
 import socket
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -92,6 +98,9 @@ _ERR_TEXT = {
     "PASSWORD-REQUIRED": "upsd requires a user name and password",
     "USERNAME-REQUIRED": "upsd requires a user name",
     "INVALID-ARGUMENT": "upsd rejected the request as invalid",
+    "CMD-NOT-SUPPORTED": "the UPS does not support this command",
+    "VAR-NOT-SUPPORTED": "the UPS does not publish this variable",
+    "READONLY": "the variable is read-only on this UPS",
 }
 
 # upsd stays connected to one UPS with a few dozen variables; anything beyond this is a
@@ -189,25 +198,58 @@ class _Session:
             await self._send(f"PASSWORD {password}")
             self._require_ok(await self._readline())
 
-    async def list_var(self, ups_name: str) -> dict[str, str]:
-        await self._send(f"LIST VAR {ups_name}")
+    async def _list(self, kind: str, ups_name: str) -> list[list[str]]:
+        """``LIST VAR`` / ``LIST CMD``: the tokens of every line between BEGIN and END."""
+        await self._send(f"LIST {kind} {ups_name}")
         first = await self._readline()
         if first.startswith("ERR "):
             raise _NutError(_err_code(first))
-        if not first.startswith("BEGIN LIST VAR"):
+        if not first.startswith(f"BEGIN LIST {kind}"):
             raise ConnectionError(f"Unexpected upsd reply: {first[:80]}")
 
-        variables: dict[str, str] = {}
+        rows: list[list[str]] = []
         for _ in range(_MAX_LINES):
             line = await self._readline()
-            if line.startswith("END LIST VAR"):
-                return variables
+            if line.startswith(f"END LIST {kind}"):
+                return rows
             if line.startswith("ERR "):
                 raise _NutError(_err_code(line))
-            tokens = _split_line(line)
-            if len(tokens) >= 4 and tokens[0] == "VAR":
-                variables[tokens[2]] = tokens[3]
+            rows.append(_split_line(line))
         raise ConnectionError("upsd sent an implausible amount of data")
+
+    async def list_var(self, ups_name: str) -> dict[str, str]:
+        return {
+            t[2]: t[3] for t in await self._list("VAR", ups_name)
+            if len(t) >= 4 and t[0] == "VAR"
+        }
+
+    async def list_cmd(self, ups_name: str) -> list[str]:
+        return [t[2] for t in await self._list("CMD", ups_name) if len(t) >= 3 and t[0] == "CMD"]
+
+    async def ask(self, line: str) -> str:
+        """Send one command, return upsd's one-line answer; ``ERR`` raises _NutError."""
+        await self._send(line)
+        reply = await self._readline()
+        if reply.startswith("ERR "):
+            raise _NutError(_err_code(reply))
+        return reply
+
+    async def get_var(self, ups_name: str, name: str) -> Optional[str]:
+        """One variable, or None when the driver does not publish it."""
+        try:
+            tokens = _split_line(await self.ask(f"GET VAR {ups_name} {name}"))
+        except _NutError as exc:
+            if exc.code == "VAR-NOT-SUPPORTED":
+                return None
+            raise
+        return tokens[3] if len(tokens) >= 4 and tokens[0] == "VAR" else None
+
+    async def act(self, line: str) -> Optional[str]:
+        """``SET VAR`` / ``INSTCMD``. Returns upsd's tracking id, if it handed one out."""
+        reply = await self.ask(line)
+        self._require_ok(reply)
+        parts = reply.split()
+        return parts[2] if len(parts) >= 3 and parts[1] == "TRACKING" else None
 
 
 async def _close(writer) -> None:
@@ -224,17 +266,22 @@ async def _close(writer) -> None:
         pass
 
 
-async def _read_variables(cfg: NutConfig) -> dict[str, str]:
-    """Open, log in, read every variable, close. Raises on any protocol/transport error."""
+async def _with_session(cfg: NutConfig, work):
+    """Open, log in, run ``work(session)``, close. Raises on any protocol/transport error."""
     reader, writer = await asyncio.wait_for(
         asyncio.open_connection(cfg.host, cfg.port), timeout=max(0.5, cfg.timeout_s)
     )
     try:
         session = _Session(reader, writer, cfg.timeout_s)
         await session.login(cfg.username, cfg.password.get_secret_value())
-        return await session.list_var(cfg.ups_name)
+        return await work(session)
     finally:
         await _close(writer)
+
+
+async def _read_variables(cfg: NutConfig) -> dict[str, str]:
+    """Open, log in, read every variable, close. Raises on any protocol/transport error."""
+    return await _with_session(cfg, lambda s: s.list_var(cfg.ups_name))
 
 
 def _failure_text(cfg: NutConfig, exc: Exception) -> str:
@@ -463,3 +510,283 @@ async def probe(cfg: NutConfig) -> ProbeResult:
     ]
     result.summary = _probe_summary(cfg, result, None)
     return result
+
+
+# --- UPS power-off (#45) -----------------------------------------------------------
+# Off by default (NutConfig.power_off). The only instant commands this client ever sends.
+# load.off* and shutdown.stayoff are left out on purpose: they keep the output off, so
+# nothing would power the hosts on again when mains returns.
+CMD_RETURN = "shutdown.return"      # off after ups.delay.shutdown, back on with mains
+CMD_KILLPOWER = "driver.killpower"  # NUT 2.8.1+: the driver's own sequence
+CMD_REBOOT = "shutdown.reboot"      # only when mains returns before the cut
+CMD_STOP = "shutdown.stop"          # only in the manual test
+VAR_DELAY_SHUTDOWN = "ups.delay.shutdown"
+VAR_TIMER_SHUTDOWN = "ups.timer.shutdown"  # running countdown, -1 when idle
+
+# Manual test: a countdown this long leaves minutes to act should every stop fail.
+TEST_DELAY_S = 300
+TEST_MIN_DELAY_S = 60
+_VERIFY_TRIES = 4  # x 0.5 s
+_STOP_TRIES = 3
+
+
+@dataclass
+class PowerOffResult:
+    ok: bool
+    message: str  # English, never contains the NUT password
+    verified: bool = False  # confirmed by upsd tracking or a running ups.timer.shutdown
+    delay_s: Optional[float] = None  # ups.delay.shutdown as read back
+    commands: list[str] = field(default_factory=list)  # LIST CMD, shown in the UI
+    test_available: bool = False
+    stopped: Optional[bool] = None  # test only: the countdown was cancelled again
+
+
+class _Refused(Exception):
+    """A precondition failed, so nothing was sent."""
+
+
+def _test_missing(cmds: list[str], variables: dict[str, str]) -> Optional[str]:
+    """Why the manual test cannot run on this UPS, or None."""
+    if CMD_STOP not in cmds:
+        return f"the UPS does not offer {CMD_STOP}, so a countdown could not be cancelled"
+    if VAR_TIMER_SHUTDOWN not in variables:
+        return f"the driver does not publish {VAR_TIMER_SHUTDOWN}, so a countdown cannot be seen"
+    if CMD_RETURN not in cmds:
+        return f"the test starts its countdown with {CMD_RETURN}, which the UPS does not offer"
+    return None
+
+
+def _power_failure_text(cfg: NutConfig, exc: Exception) -> str:
+    if isinstance(exc, _Refused):
+        return str(exc)
+    text = _failure_text(cfg, exc)
+    if isinstance(exc, _NutError) and exc.code == "ACCESS-DENIED":
+        text += " — the NUT user needs instcmds rights (and actions = SET) in upsd.users"
+    return text
+
+
+async def _set_delay(s: _Session, ups: str, wanted: int) -> Optional[float]:
+    """Set ups.delay.shutdown and return what the driver actually kept.
+
+    Read first and SET only if it differs, so a delay configured in ups.conf works with a
+    upsd user that has no ``actions = SET``. Read back afterwards, because drivers cap or
+    ignore the value, and SET VAR reaches the driver asynchronously.
+    """
+    current = _coerce_float(await s.get_var(ups, VAR_DELAY_SHUTDOWN))
+    if current is None:
+        raise _Refused(
+            f"the driver does not publish {VAR_DELAY_SHUTDOWN}, so the delay cannot be "
+            f"set or checked"
+        )
+    if int(current) == wanted:
+        return current
+    await s.act(f'SET VAR {ups} {VAR_DELAY_SHUTDOWN} "{wanted}"')
+    for _ in range(_VERIFY_TRIES):
+        await asyncio.sleep(0.5)
+        current = _coerce_float(await s.get_var(ups, VAR_DELAY_SHUTDOWN))
+        if current is not None and int(current) == wanted:
+            break
+    return current
+
+
+async def _verify(s: _Session, ups: str, tid: Optional[str]) -> tuple[Optional[bool], str]:
+    """True confirmed, False failed in the driver, None accepted but not verifiable.
+
+    ``OK`` from upsd only means it took the command. Tracking says whether the driver ran
+    it; without tracking, a running ups.timer.shutdown says the UPS is counting down.
+    """
+    if tid:
+        for _ in range(_VERIFY_TRIES):
+            try:
+                reply = await s.ask(f"GET TRACKING {tid}")
+            except _NutError as exc:
+                return False, f"the driver reported {exc.code}"
+            if reply.startswith("SUCCESS"):
+                return True, "the driver confirmed it (command tracking)"
+            await asyncio.sleep(0.5)
+        return None, "the driver had not confirmed it yet (command tracking still pending)"
+    for _ in range(_VERIFY_TRIES):
+        timer = _coerce_float(await s.get_var(ups, VAR_TIMER_SHUTDOWN))
+        if timer is None:
+            break
+        if timer >= 0:
+            return True, f"the UPS is counting down ({int(timer)} s left)"
+        await asyncio.sleep(0.5)
+    return None, (
+        f"upsd accepted it, but it could not be verified (no command tracking, and "
+        f"{VAR_TIMER_SHUTDOWN} shows no countdown)"
+    )
+
+
+async def power_off(cfg: NutConfig, command: str) -> PowerOffResult:
+    """Send one power-off command to the UPS (#45). Never raises.
+
+    Only allowlisted commands, and only one the UPS lists in ``LIST CMD``. The delay is
+    set to ``cfg.power_off.delay_s`` and read back first; nothing is sent if the driver
+    keeps a shorter one, since the UPS could then cut a host that is still shutting down.
+    The overall bound is the caller's (sources.power_off).
+    """
+    if command not in (CMD_RETURN, CMD_KILLPOWER, CMD_REBOOT):
+        return PowerOffResult(False, f"{command} is not an allowed power-off command")
+    if not cfg.configured:
+        return PowerOffResult(False, "NUT server not configured")
+    ups, wanted = cfg.ups_name, cfg.power_off.delay_s
+    cmds: list[str] = []
+
+    async def work(s: _Session) -> PowerOffResult:
+        cmds.extend(await s.list_cmd(ups))
+        if command not in cmds:
+            raise _Refused(
+                f"the UPS does not offer {command} (LIST CMD: {', '.join(cmds) or 'none'})"
+            )
+        delay = await _set_delay(s, ups, wanted)
+        if delay is None or delay < wanted:
+            got = "unreadable" if delay is None else f"{delay:g} s"
+            raise _Refused(
+                f"{VAR_DELAY_SHUTDOWN} is {got} instead of {wanted} s, so the UPS could cut "
+                f"power before the hosts are down"
+            )
+        try:
+            await s.ask("SET TRACKING ON")
+        except _NutError:
+            pass  # older upsd: verified through ups.timer.shutdown instead
+        tid = await s.act(f"INSTCMD {ups} {command}")
+        verdict, how = await _verify(s, ups, tid)
+        if verdict is False:
+            return PowerOffResult(False, f"upsd took {command}, but {how}.", delay_s=delay,
+                                  commands=cmds)
+        return PowerOffResult(
+            True, f"{command} sent, output off in {delay:g} s: {how}.",
+            verified=bool(verdict), delay_s=delay, commands=cmds,
+        )
+
+    try:
+        return await _with_session(cfg, work)
+    except Exception as exc:  # noqa: BLE001 - the shutdown path must never see an exception
+        text = _power_failure_text(cfg, exc)
+        log.warning("NUT power-off (%s) not sent: %s", command, text)
+        return PowerOffResult(False, f"{command} not sent: {text}.", commands=cmds)
+
+
+async def power_off_check(cfg: NutConfig) -> PowerOffResult:
+    """LIST CMD and whether the manual test can run here. Read-only, never raises."""
+    if not cfg.configured:
+        return PowerOffResult(False, "NUT server not configured")
+    ups = cfg.ups_name
+
+    async def work(s: _Session):
+        return await s.list_cmd(ups), await s.list_var(ups)
+
+    try:
+        cmds, variables = await _with_session(cfg, work)
+    except Exception as exc:  # noqa: BLE001 - a test button must never 500
+        return PowerOffResult(False, _power_failure_text(cfg, exc))
+    missing = _test_missing(cmds, variables)
+    usable = [c for c in (CMD_RETURN, CMD_KILLPOWER) if c in cmds]
+    parts = [
+        f"Usable power-off commands: {', '.join(usable)}." if usable
+        else f"The UPS offers neither {CMD_RETURN} nor {CMD_KILLPOWER}, so it cannot be "
+             f"powered off from here.",
+        f"Test not available: {missing}." if missing else "The test can run on this UPS.",
+    ]
+    return PowerOffResult(bool(usable), " ".join(parts), commands=cmds,
+                          test_available=missing is None)
+
+
+async def _stop_countdown(cfg: NutConfig, original: Optional[str]) -> bool:
+    """Send shutdown.stop until ups.timer.shutdown is idle again; a fresh session per try.
+
+    Then put the operator's ups.delay.shutdown back, best effort.
+    """
+    ups = cfg.ups_name
+
+    async def stop(s: _Session) -> bool:
+        await s.act(f"INSTCMD {ups} {CMD_STOP}")
+        for _ in range(_VERIFY_TRIES):
+            await asyncio.sleep(0.5)
+            timer = _coerce_float(await s.get_var(ups, VAR_TIMER_SHUTDOWN))
+            if timer is not None and timer < 0:
+                if _coerce_float(original) is not None and original != str(TEST_DELAY_S):
+                    try:
+                        await s.act(f'SET VAR {ups} {VAR_DELAY_SHUTDOWN} "{original}"')
+                    except Exception:  # noqa: BLE001 - cosmetic, the stop is what counts
+                        pass
+                return True
+        return False
+
+    for attempt in range(1, _STOP_TRIES + 1):
+        try:
+            if await _with_session(cfg, stop):
+                return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("NUT test: stop attempt %d failed: %s", attempt, _failure_text(cfg, exc))
+    return False
+
+
+async def power_off_test(cfg: NutConfig) -> PowerOffResult:
+    """Start a long countdown, check that it runs, stop it again (#45). Never raises.
+
+    Deliberately not wrapped in an overall timeout: cancelling it between the start and
+    the stop would leave a real countdown running. Every read is bounded by timeout_s,
+    and so is the number of reads.
+    """
+    if not cfg.configured:
+        return PowerOffResult(False, "NUT server not configured")
+    ups = cfg.ups_name
+    st: dict = {"started": False, "original": None, "cmds": []}
+
+    async def start(s: _Session) -> Optional[float]:
+        st["cmds"] = await s.list_cmd(ups)
+        variables = await s.list_var(ups)
+        missing = _test_missing(st["cmds"], variables)
+        if missing:
+            raise _Refused(missing)
+        st["original"] = variables.get(VAR_DELAY_SHUTDOWN)
+        delay = await _set_delay(s, ups, TEST_DELAY_S)
+        if delay is None or delay < TEST_MIN_DELAY_S:
+            raise _Refused(
+                f"the driver kept {VAR_DELAY_SHUTDOWN} at "
+                f"{'an unreadable value' if delay is None else f'{delay:g} s'}, too short "
+                f"for a safe test (at least {TEST_MIN_DELAY_S} s)"
+            )
+        st["started"] = True  # before sending: a lost reply must still be stopped
+        await s.act(f"INSTCMD {ups} {CMD_RETURN}")
+        timer = None
+        for _ in range(_VERIFY_TRIES):
+            await asyncio.sleep(0.5)
+            timer = _coerce_float(await s.get_var(ups, VAR_TIMER_SHUTDOWN))
+            if timer is not None and timer >= 0:
+                break
+        return timer
+
+    timer, error = None, None
+    try:
+        timer = await _with_session(cfg, start)
+    except Exception as exc:  # noqa: BLE001 - a test button must never 500
+        error = _power_failure_text(cfg, exc)
+    cmds = st["cmds"]
+    if not st["started"]:
+        return PowerOffResult(False, f"Test not run: {error}.", commands=cmds)
+
+    stopped = await _stop_countdown(cfg, st["original"])
+    if not stopped:
+        return PowerOffResult(
+            False,
+            f"The countdown could NOT be stopped after {_STOP_TRIES} attempts. The UPS may "
+            f"cut its output within {TEST_DELAY_S} s of the test start: run "
+            f"'upscmd {ups} {CMD_STOP}' on the NUT server now.",
+            commands=cmds, stopped=False,
+        )
+    if timer is not None and timer >= 0:
+        return PowerOffResult(
+            True,
+            f"Countdown started ({int(timer)} s left), seen running and stopped again. "
+            f"The power-off path works.",
+            verified=True, commands=cmds, stopped=True,
+        )
+    return PowerOffResult(
+        False,
+        f"{CMD_RETURN} was sent, but {VAR_TIMER_SHUTDOWN} showed no countdown"
+        f"{f' ({error})' if error else ''}. It was stopped again to be safe.",
+        commands=cmds, stopped=True,
+    )

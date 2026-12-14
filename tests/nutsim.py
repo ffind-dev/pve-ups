@@ -6,8 +6,9 @@ any UPS hardware::
     python -m tests.nutsim --port 3493 --scenario battery
     # then add a UPS of type "NUT", host 127.0.0.1, port 3493, UPS name "ups"
 
-Speaks just enough of the protocol for a read-only client: USERNAME/PASSWORD, LIST UPS,
-LIST VAR, LOGOUT. Scenarios mirror snmpdata/{public,battery}.snmprec.
+Speaks just enough of the protocol for the client: USERNAME/PASSWORD, LIST UPS, LIST VAR,
+LOGOUT, and for the power-off (#45) LIST CMD, GET VAR, SET VAR, INSTCMD and command
+tracking. Scenarios mirror snmpdata/{public,battery}.snmprec.
 """
 
 from __future__ import annotations
@@ -65,12 +66,19 @@ class FakeUpsd:
         error: Optional[str] = None,
         username: str = "",
         password: str = "",
+        commands: Optional[list[str]] = None,
+        tracking: bool = False,
     ):
         self.variables = dict(variables or SCENARIOS["mains"])
         self.ups_name = ups_name
         self.error = error  # e.g. "DATA-STALE": answered instead of the variable list
         self.username = username
         self.password = password
+        self.commands = list(commands or [])  # LIST CMD
+        self.tracking = tracking              # upsd knows SET TRACKING
+        self.delay_cap: Optional[int] = None  # driver caps ups.delay.shutdown here
+        self.stop_works = True
+        self.sent: list[str] = []             # every SET VAR / INSTCMD received
         self._server: Optional[asyncio.AbstractServer] = None
         self.port = 0
 
@@ -94,6 +102,7 @@ class FakeUpsd:
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         authenticated = not self.username
+        tracking_on = False
         try:
             while True:
                 raw = await reader.readline()
@@ -121,6 +130,24 @@ class FakeUpsd:
                     )
                 elif command == "LIST" and len(parts) > 2 and parts[1].upper() == "VAR":
                     writer.write(self._var_response(parts[2], authenticated))
+                elif command == "LIST" and len(parts) > 2 and parts[1].upper() == "CMD":
+                    lines = [f"BEGIN LIST CMD {parts[2]}"]
+                    lines += [f"CMD {parts[2]} {c}" for c in self.commands]
+                    lines.append(f"END LIST CMD {parts[2]}")
+                    writer.write(("\n".join(lines) + "\n").encode())
+                elif command == "GET" and len(parts) > 3 and parts[1].upper() == "VAR":
+                    value = self.variables.get(parts[3])
+                    writer.write(
+                        f'VAR {parts[2]} {parts[3]} "{value}"\n'.encode() if value is not None
+                        else b"ERR VAR-NOT-SUPPORTED\n"
+                    )
+                elif command == "GET" and len(parts) > 2 and parts[1].upper() == "TRACKING":
+                    writer.write(b"SUCCESS\n")
+                elif line.upper() == "SET TRACKING ON" and self.tracking:
+                    tracking_on = True
+                    writer.write(b"OK\n")
+                elif command == "INSTCMD" or (command == "SET" and parts[1:2] == ["VAR"]):
+                    writer.write(self._act(line, parts, authenticated, tracking_on))
                 else:
                     writer.write(b"ERR UNKNOWN-COMMAND\n")
                 await writer.drain()
@@ -128,6 +155,27 @@ class FakeUpsd:
             pass
         finally:
             writer.close()
+
+    def _act(self, line: str, parts: list[str], authenticated: bool, tracking_on: bool) -> bytes:
+        if not authenticated or not self.username:
+            return b"ERR ACCESS-DENIED\n"  # upsd never takes commands anonymously
+        timer = "ups.timer.shutdown"
+        if parts[0].upper() == "SET":
+            name, value = parts[3], parts[4].strip('"')
+            if self.delay_cap is not None and name == "ups.delay.shutdown":
+                value = str(min(int(value), self.delay_cap))
+            self.variables[name] = value
+        else:
+            cmd = parts[2]
+            if cmd not in self.commands:
+                return b"ERR CMD-NOT-SUPPORTED\n"
+            if timer in self.variables and cmd == "shutdown.stop":
+                if self.stop_works:
+                    self.variables[timer] = "-1"
+            elif timer in self.variables:
+                self.variables[timer] = self.variables.get("ups.delay.shutdown", "20")
+        self.sent.append(line)
+        return b"OK TRACKING 1\n" if tracking_on else b"OK\n"
 
     def _var_response(self, name: str, authenticated: bool) -> bytes:
         if not authenticated:

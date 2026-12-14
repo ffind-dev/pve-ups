@@ -117,3 +117,45 @@ async def probe(cfg: UpsBase) -> ProbeResult:
     if isinstance(cfg, SnmpConfig):
         return await ups.probe(cfg)
     return ProbeResult(summary=f"Unsupported UPS source type: {getattr(cfg, 'type', '?')}")
+
+
+# --- UPS power-off (#45) --------------------------------------------------------------
+# The shutdown path waits for this, so it is bounded to a few seconds. A source that has
+# no power-off yet answers "unsupported" here (RFC 1628 upsShutdownAfterDelay could slot
+# in as an SNMP branch later).
+POWER_OFF_BUDGET_S = 8.0
+
+
+def _unsupported(cfg: UpsBase) -> nut.PowerOffResult:
+    return nut.PowerOffResult(
+        False, f"UPS power-off is not supported for {getattr(cfg, 'type', '?')} UPS devices"
+    )
+
+
+async def power_off(cfg: UpsBase, command: str) -> nut.PowerOffResult:
+    """Send one power-off command. Never raises, never runs past POWER_OFF_BUDGET_S."""
+    if not isinstance(cfg, NutConfig):
+        return _unsupported(cfg)
+    try:
+        return await asyncio.wait_for(nut.power_off(cfg, command), timeout=POWER_OFF_BUDGET_S)
+    except (asyncio.TimeoutError, TimeoutError):
+        return nut.PowerOffResult(
+            False, f"No complete answer within {POWER_OFF_BUDGET_S:g} s — {command} may or "
+                   f"may not have reached the UPS."
+        )
+    except Exception as exc:  # noqa: BLE001 - the shutdown path must never see an exception
+        return nut.PowerOffResult(False, f"{command} not sent: {exc}")
+
+
+async def power_off_check(cfg: UpsBase) -> nut.PowerOffResult:
+    """LIST CMD and test availability for the UPS form. Read-only, never raises."""
+    if not isinstance(cfg, NutConfig):
+        return _unsupported(cfg)
+    return await nut.power_off_check(cfg)
+
+
+async def power_off_test(cfg: UpsBase) -> nut.PowerOffResult:
+    """The manual countdown test. Never raises; see nut.power_off_test for its bound."""
+    if not isinstance(cfg, NutConfig):
+        return _unsupported(cfg)
+    return await nut.power_off_test(cfg)
