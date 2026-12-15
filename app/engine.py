@@ -961,14 +961,11 @@ class Engine:
 
             # Keep the fast battery cadence while we believe ANY UPS is on battery — even if
             # one just went blind (unreachable) mid-outage — so the countdown stays responsive.
+            # Likewise until the cut of a sent UPS power-off, while a cycle may still replace it.
             on_battery_now = any(
                 rt.state.on_battery or rt.on_battery_since is not None
                 for rt in self.ups_rt.values()
-            ) or any(  # a UPS power-off countdown that a power cycle may still replace
-                r.get("sent") and not r.get("feeds_this_host")
-                and (not r.get("cycled") or r.get("cycled_at"))
-                for r in self.power_off_state.values()
-            )
+            ) or self._power_off_window_open()
             interval = (
                 self.cfg.thresholds.poll_interval_battery_s
                 if on_battery_now
@@ -4439,6 +4436,28 @@ class Engine:
                     u, f"mains returned before it was decided, while {', '.join(down)} "
                        f"had already been shut down"
                 )
+
+    def _power_off_window_open(self) -> bool:
+        """Whether a sent power-off may still need a poll at the battery cadence (#45).
+
+        Only as long as _maybe_power_cycle can still act on it: before the cut of the first
+        command (minus POWER_CYCLE_MIN_LEFT_S, after which no cycle is sent), or before the
+        cut of a power cycle (mains dropping again then sends shutdown.return once more).
+        Bounded by the cut, not by the end of the episode: with re-arm switched off the
+        episode never ends, and the loop would poll every few seconds for good.
+        """
+        now = _now()
+        for r in self.power_off_state.values():
+            if not r.get("sent") or r.get("feeds_this_host"):
+                continue
+            if r.get("cycled_at"):
+                if (now - r["cycled_at"]).total_seconds() < r["delay_s"]:
+                    return True
+            elif not r.get("cycled"):
+                left = r["delay_s"] - (now - r["at"]).total_seconds()
+                if left > POWER_CYCLE_MIN_LEFT_S:
+                    return True
+        return False
 
     async def _maybe_power_cycle(self) -> None:
         """Mains back before the UPS cut its output: force a power cycle instead (#45).

@@ -469,7 +469,7 @@ I18N.it = {
   "cfg.nutHint": "PVE-UPS legge soltanto da upsd e non esegue mai upsmon — a meno che lo spegnimento dell'UPS qui sotto sia attivo. La logica di spegnimento resta qui.",
   "cfg.poffSummary": "Spegni l'uscita dell'UPS dopo lo spegnimento",
   "cfg.poffOff": "(disattivato di default)",
-  "cfg.poffHelp": "Quando ogni host attivo alimentato da questo UPS ha accettato lo spegnimento (subito dopo 'questo host', o dopo l'ultima fase), PVE-UPS imposta ups.delay.shutdown e invia un comando: l'UPS spegne l'uscita e riaccende gli host al ritorno della rete. Serve un utente NUT con instcmds = shutdown.return shutdown.stop, più actions = SET se il ritardo non è già impostato in ups.conf. Se la rete torna prima dello spegnimento mentre PVE-UPS è ancora attivo, invia shutdown.reboot; se PVE-UPS gira su 'questo host', decide il comportamento dell'UPS.",
+  "cfg.poffHelp": "Quando ogni host attivo alimentato da questo UPS ha accettato lo spegnimento (subito dopo 'questo host', o dopo l'ultima fase), PVE-UPS imposta ups.delay.shutdown e invia un comando: l'UPS spegne l'uscita e riaccende gli host al ritorno della rete. Serve un utente NUT con gli instcmds shutdown.return, shutdown.reboot e shutdown.stop, più actions = SET se il ritardo non è già impostato in ups.conf. Se la rete torna prima dello spegnimento mentre PVE-UPS è ancora attivo, invia shutdown.reboot; se PVE-UPS gira su 'questo host', decide il comportamento dell'UPS.",
   "cfg.poffEnabled": "Spegni l'uscita dell'UPS",
   "cfg.poffEnabledTitle": "Inviato una volta per interruzione, solo se ogni host attivo di questo UPS è stato spento. Dry-run e simulazione registrano soltanto cosa verrebbe inviato.",
   "cfg.poffCmd": "Comando",

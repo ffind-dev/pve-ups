@@ -469,7 +469,7 @@ I18N.de = {
   "cfg.nutHint": "PVE-UPS liest von upsd nur und betreibt kein upsmon – außer das Abschalten der USV unten ist eingeschaltet. Die Shutdown-Logik bleibt hier.",
   "cfg.poffSummary": "USV-Ausgang nach dem Shutdown abschalten",
   "cfg.poffOff": "(standardmäßig aus)",
-  "cfg.poffHelp": "Sobald jeder aktive Host dieser USV seinen Shutdown angenommen hat (direkt nach „dieser Host“ oder nach der letzten Stufe), setzt PVE-UPS ups.delay.shutdown und sendet einen Befehl: die USV schaltet ihren Ausgang ab und die Hosts wieder ein, wenn das Netz zurückkommt. Braucht einen NUT-Benutzer mit instcmds = shutdown.return shutdown.stop, dazu actions = SET, falls die Verzögerung nicht schon in ups.conf steht. Kommt das Netz vor dem Abschalten zurück, während PVE-UPS noch läuft, sendet es shutdown.reboot; läuft PVE-UPS auf „dieser Host“, entscheidet das Verhalten der USV.",
+  "cfg.poffHelp": "Sobald jeder aktive Host dieser USV seinen Shutdown angenommen hat (direkt nach „dieser Host“ oder nach der letzten Stufe), setzt PVE-UPS ups.delay.shutdown und sendet einen Befehl: die USV schaltet ihren Ausgang ab und die Hosts wieder ein, wenn das Netz zurückkommt. Braucht einen NUT-Benutzer mit den instcmds shutdown.return, shutdown.reboot und shutdown.stop, dazu actions = SET, falls die Verzögerung nicht schon in ups.conf steht. Kommt das Netz vor dem Abschalten zurück, während PVE-UPS noch läuft, sendet es shutdown.reboot; läuft PVE-UPS auf „dieser Host“, entscheidet das Verhalten der USV.",
   "cfg.poffEnabled": "USV-Ausgang abschalten",
   "cfg.poffEnabledTitle": "Einmal pro Ausfall, nur wenn jeder aktive Host dieser USV heruntergefahren wurde. Dry-Run und Simulation protokollieren nur, was gesendet würde.",
   "cfg.poffCmd": "Befehl",

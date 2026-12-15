@@ -628,6 +628,38 @@ async def test_mains_dropping_again_after_the_cycle_sends_return_again(monkeypat
     assert io.calls == [("a", "shutdown.return"), ("a", "shutdown.reboot")]
 
 
+async def test_the_battery_cadence_ends_with_the_cut(monkeypatch):
+    # With re-arm switched off the episode never ends, so the fast poll must end with the
+    # cut itself, not with the episode — otherwise it would poll every few seconds for good.
+    tick = _clock(monkeypatch)
+    eng, _ = _engine([_h("pve01")])  # delay 180 s
+    _low(eng, "a")
+    await eng._evaluate()
+    assert eng._power_off_window_open()
+    tick(160)
+    assert eng._power_off_window_open()   # 20 s left: a cycle is still possible
+    tick(10)
+    assert not eng._power_off_window_open()  # 10 s left: no cycle any more
+
+    # After a power cycle: open until the cycle's own cut.
+    eng, _ = _engine([_h("pve01")])
+    _low(eng, "a")
+    await eng._evaluate()
+    _mains(eng, "a")
+    for _ in range(5):
+        tick(8)
+        await eng._evaluate()
+    rec = eng.power_off_state["a"]
+    assert rec.get("cycled_at") and eng._power_off_window_open()
+    tick(rec["delay_s"])
+    assert not eng._power_off_window_open()
+
+    # A power-off that feeds this_host: the appliance is gone, nothing to poll for.
+    eng.power_off_state["a"] = {"sent": True, "feeds_this_host": True,
+                                "at": engine_mod._now(), "delay_s": 180}
+    assert not eng._power_off_window_open()
+
+
 async def test_no_power_cycle_when_mains_holds_too_close_to_the_cut(monkeypatch):
     tick = _clock(monkeypatch)
     io = RecIO()

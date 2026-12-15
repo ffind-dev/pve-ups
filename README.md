@@ -442,12 +442,15 @@ when mains returns (with the BIOS set to power on after AC loss).
   ```
   [pveups]
       password = change-me
-      instcmds = shutdown.return shutdown.stop
+      instcmds = shutdown.return
+      instcmds = shutdown.reboot
+      instcmds = shutdown.stop
       # only if ups.delay.shutdown is not already set in ups.conf:
       actions = SET
   ```
 
-  Add `shutdown.reboot` to `instcmds` for the mains-returns case.
+  `shutdown.return` does the power-off, `shutdown.reboot` covers mains returning before
+  the cut, and `shutdown.stop` is only needed for the test.
 
 ## Default triggers
 

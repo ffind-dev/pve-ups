@@ -469,7 +469,7 @@ I18N.en = {
   "cfg.nutHint": "PVE-UPS only reads from upsd and never runs upsmon — unless the UPS power-off below is switched on. The shutdown logic stays here.",
   "cfg.poffSummary": "Power off the UPS output after the shutdown",
   "cfg.poffOff": "(off by default)",
-  "cfg.poffHelp": "Once every enabled host this UPS feeds has accepted its shutdown (right after 'this host', or after the last stage), PVE-UPS sets ups.delay.shutdown and sends one command, so the UPS cuts its output and powers the hosts on again when mains returns. Needs a NUT user with instcmds = shutdown.return shutdown.stop, plus actions = SET if the delay is not already set in ups.conf. If mains returns before the cut while PVE-UPS still runs, it sends shutdown.reboot; if PVE-UPS runs on 'this host', the UPS's own behaviour decides.",
+  "cfg.poffHelp": "Once every enabled host this UPS feeds has accepted its shutdown (right after 'this host', or after the last stage), PVE-UPS sets ups.delay.shutdown and sends one command, so the UPS cuts its output and powers the hosts on again when mains returns. Needs a NUT user allowed the instcmds shutdown.return, shutdown.reboot and shutdown.stop, plus actions = SET if the delay is not already set in ups.conf. If mains returns before the cut while PVE-UPS still runs, it sends shutdown.reboot; if PVE-UPS runs on 'this host', the UPS's own behaviour decides.",
   "cfg.poffEnabled": "Power off the UPS output",
   "cfg.poffEnabledTitle": "Sent once per outage, only when every enabled host this UPS feeds was shut down. Dry-run and the simulation only log what would be sent.",
   "cfg.poffCmd": "Command",
