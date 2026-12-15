@@ -1772,6 +1772,7 @@ systemctl start pve-usv-agent.service</code></pre>
             <tr id="ev-1024"><td><b>1024</b></td><td>Mains back before the cut — UPS power cycle sent<br><span class="pill warn">warning</span></td><td>Mains returned during the power-off countdown while this appliance was still running, so shutdown.reboot replaced the cut: the output goes off and comes back on by itself.</td></tr>
             <tr id="ev-1025"><td><b>1025</b></td><td>Mains back before the cut — no power cycle<br><span class="pill crit">critical</span></td><td>Mains returned during the countdown, but shutdown.reboot could not be sent. Depending on the UPS, its output may stay off after the cut: check it and power the hosts on by hand.</td></tr>
             <tr id="ev-1026"><td><b>1026</b></td><td>UPS power-off test<br><span class="pill ">info</span></td><td>Result of the manual power-off test in the UPS form: a long countdown started, checked and stopped. Critical if the countdown could not be stopped.</td></tr>
+            <tr id="ev-1027"><td><b>1027</b></td><td>UPS output power-off not sent — outage ended undecided<br><span class="pill warn">warning</span></td><td>The outage ended without a power-off decision: this_host could not be shut down, or mains returned while hosts this UPS feeds were already down. Nothing was sent; hosts that are off stay off until someone powers them on.</td></tr>
           </tbody>
         </table>
         <h3>Hosts and the shutdown</h3>
@@ -1862,6 +1863,7 @@ systemctl start pve-usv-agent.service</code></pre>
             <tr id="ev-4007"><td><b>4007</b></td><td>Setting out of range — corrected<br><span class="pill warn">warning</span></td><td>A stored value was outside its allowed range and was corrected on load; the detail names the value in use. Check it under Settings.</td></tr>
             <tr id="ev-4008"><td><b>4008</b></td><td>Battery reserve shorter than the shutdown<br><span class="pill warn">warning</span></td><td>The worst-case shutdown takes longer than the runtime the trigger leaves. Raise the runtime threshold or shorten the timeouts.</td></tr>
             <tr id="ev-4009"><td><b>4009</b></td><td>Dry-run is on<br><span class="pill warn">warning</span></td><td>The targets are ready, but dry-run is still on: the engine only logs what it would do. Switch it off once tested.</td></tr>
+            <tr id="ev-4010"><td><b>4010</b></td><td>UPS power-off on, but the UPS feeds no host<br><span class="pill warn">warning</span></td><td>Configuration hint: the UPS power-off is switched on for a UPS that no enabled host is assigned to, so it is never powered off. Assign its hosts, or switch the power-off off.</td></tr>
           </tbody>
         </table>
         <h3>The appliance</h3>

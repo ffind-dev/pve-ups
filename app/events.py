@@ -123,6 +123,7 @@ _ev(1023, "UPS_POWER_OFF_DRY_RUN", "Dry-run: UPS output power-off would be sent"
 _ev(1024, "UPS_POWER_CYCLE_SENT", "Mains back before the cut — UPS power cycle sent")
 _ev(1025, "UPS_POWER_CYCLE_FAILED", "Mains back before the cut — no power cycle")
 _ev(1026, "UPS_POWER_OFF_TEST", "UPS power-off test")
+_ev(1027, "UPS_POWER_OFF_UNDECIDED", "UPS output power-off not sent — outage ended undecided")
 
 # --- 2xxx hosts and the shutdown ------------------------------------------------------
 _ev(2001, "HOST_SHUTDOWN_SENT", "Shutdown sent to a host")
@@ -193,6 +194,7 @@ _ev(4006, "HOSTS_SHARE_API_URL", "Several hosts share one API URL")
 _ev(4007, "SETTING_CORRECTED", "Setting out of range — corrected")
 _ev(4008, "BATTERY_RESERVE_SHORT", "Battery reserve shorter than the shutdown")
 _ev(4009, "DRY_RUN_ON", "Dry-run is on")
+_ev(4010, "UPS_POWER_OFF_NO_HOST", "UPS power-off on, but the UPS feeds no host")
 
 # --- 5xxx the appliance ---------------------------------------------------------------
 _ev(5001, "CONFIG_SAVED", "Configuration saved")

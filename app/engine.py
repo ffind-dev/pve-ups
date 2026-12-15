@@ -2384,7 +2384,7 @@ class Engine:
                 continue
             self._idle_power_off_warned.add(u.id)
             await self._hint(
-                EV.UPS_POWER_OFF_WITHHELD(
+                EV.UPS_POWER_OFF_NO_HOST(
                     f"UPS {u.label}: power-off is on, but it feeds no host", ups=u.id
                 ),
                 "No enabled host is assigned to this UPS, so its output is never powered "
@@ -4349,7 +4349,7 @@ class Engine:
         """An outage that ends without a power-off decision: said once, nothing sent."""
         self.power_off_state[u.id] = {"sent": False, "feeds_this_host": False}
         await self._emit(
-            EV.UPS_POWER_OFF_WITHHELD(f"UPS {u.label}: power-off not sent", ups=u.id),
+            EV.UPS_POWER_OFF_UNDECIDED(f"UPS {u.label}: power-off not sent", ups=u.id),
             f"{u.power_off.command} was NOT sent: {why}. The UPS keeps its output on; "  # type: ignore[attr-defined]
             f"hosts that are already off stay off until someone powers them on.",
             db.WARNING,

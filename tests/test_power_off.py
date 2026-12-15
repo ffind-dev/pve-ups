@@ -271,7 +271,7 @@ async def test_a_ups_not_feeding_this_host_does_not_wait_for_it_when_it_is_not_d
     _low(eng, "b")
     await eng._evaluate()
     assert io.order == ["pve01", "power_off:b"] and io.calls == [("b", "shutdown.return")]
-    assert not [c for c, _, _ in events if c == 1022]
+    assert not [c for c, _, _ in events if c in (1022, 1027)]
     _low(eng, "a")
     await eng._evaluate()
     assert io.order == ["pve01", "power_off:b", "self", "power_off:a"]
@@ -321,7 +321,7 @@ async def test_this_host_failing_for_good_is_said_once_and_nothing_is_sent():
     for _ in range(engine_mod.MAX_SHUTDOWN_ATTEMPTS + 2):
         await eng._evaluate()
     assert io.calls == []
-    said = [(s, b) for c, s, b in events if c == 1022]
+    said = [(s, b) for c, s, b in events if c == 1027]
     assert len(said) == 1 and said[0][0] == db.WARNING and "this_host" in said[0][1]
 
 
@@ -335,7 +335,7 @@ async def test_mains_back_before_the_decision_with_hosts_down_is_said_once():
     _mains(eng, "a")
     await eng._evaluate()
     await eng._evaluate()
-    said = [(s, b) for c, s, b in events if c == 1022]
+    said = [(s, b) for c, s, b in events if c == 1027]
     assert len(said) == 1 and said[0][0] == db.WARNING and "pve01" in said[0][1]
     assert io.calls == []
 
@@ -345,13 +345,13 @@ async def test_a_ups_feeding_no_host_is_a_config_hint_not_a_critical():
     eng, events = _engine([_h("pve01", ups_ids=["a"])], ups=("a", "b"), io=io)
     await eng._warn_about_idle_power_off()
     await eng._warn_about_idle_power_off()
-    assert [(c, s) for c, s, _ in events if c == 1022] == [(1022, db.WARNING)]
+    assert [(c, s) for c, s, _ in events if c in (1022, 4010)] == [(4010, db.WARNING)]
     events.clear()
     _low(eng, "a")
     _low(eng, "b")
     await eng._evaluate()
     assert io.calls == [("a", "shutdown.return")]
-    assert not [c for c, _, _ in events if c == 1022]
+    assert not [c for c, _, _ in events if c in (1022, 4010)]
 
 
 async def test_without_this_host_sent_after_the_last_stage():
@@ -399,7 +399,7 @@ async def test_waits_while_a_fed_host_is_still_being_retried():
     eng, events = _engine([_h("pve01")], io=io)
     _low(eng, "a")
     await eng._evaluate()
-    assert io.calls == [] and all(c != 1022 for c, _, _ in events)
+    assert io.calls == [] and all(c not in (1022, 1027) for c, _, _ in events)
     await eng._evaluate()  # the retry succeeds
     assert io.calls == [("a", "shutdown.return")]
 
@@ -416,7 +416,7 @@ async def test_dry_run_and_disabled_never_send():
     eng, events = _engine([_h("pve01")], io=io, enabled=False)
     _low(eng, "a")
     await eng._evaluate()
-    assert io.calls == [] and not [c for c, _, _ in events if c in (1022, 1023)]
+    assert io.calls == [] and not [c for c, _, _ in events if c in (1022, 1023, 1027)]
 
 
 async def test_simulate_shutdown_says_what_it_would_send():

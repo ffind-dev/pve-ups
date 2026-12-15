@@ -17,7 +17,7 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
   verified by command tracking or `ups.timer.shutdown`. If mains returns before the cut
   while PVE-UPS still runs and holds for 30 s, it sends `shutdown.reboot`. Dry-run and the
   simulations only log what they would send. The UPS form shows the UPS's `LIST CMD` and
-  offers a countdown test where the UPS supports `shutdown.stop`. New events 1020–1026.
+  offers a countdown test where the UPS supports `shutdown.stop`. New events 1020–1027 and 4010.
 
 ## [4.5.1] - 2026-12-04
 

@@ -1883,6 +1883,7 @@ systemctl start pve-usv-agent.service</code></pre>
             <tr id="ev-1024"><td><b>1024</b></td><td>Netz vor dem Abschalten zurück — Aus/Ein-Zyklus gesendet<br><span class="pill warn">Warnung</span></td><td>Das Netz kam während des Countdowns zurück, solange diese Appliance noch lief: shutdown.reboot ersetzt das Abschalten, der Ausgang geht aus und von selbst wieder an.</td></tr>
             <tr id="ev-1025"><td><b>1025</b></td><td>Netz vor dem Abschalten zurück — kein Aus/Ein-Zyklus<br><span class="pill crit">kritisch</span></td><td>Das Netz kam während des Countdowns zurück, aber shutdown.reboot konnte nicht gesendet werden. Je nach USV bleibt ihr Ausgang danach aus: prüfen und die Hosts von Hand einschalten.</td></tr>
             <tr id="ev-1026"><td><b>1026</b></td><td>USV-Abschalttest<br><span class="pill ">Info</span></td><td>Ergebnis des manuellen Abschalttests im USV-Formular: ein langer Countdown wurde gestartet, geprüft und gestoppt. Kritisch, wenn er sich nicht stoppen ließ.</td></tr>
+            <tr id="ev-1027"><td><b>1027</b></td><td>USV-Abschaltung nicht gesendet — Ausfall ohne Entscheidung beendet<br><span class="pill warn">Warnung</span></td><td>Der Ausfall endete ohne Entscheidung über das Abschalten: „dieser Host“ ließ sich nicht herunterfahren, oder das Netz kam zurück, als Hosts dieser USV schon aus waren. Es wurde nichts gesendet; ausgeschaltete Hosts bleiben aus, bis jemand sie einschaltet.</td></tr>
           </tbody>
         </table>
         <h3>Hosts und Shutdown</h3>
@@ -1973,6 +1974,7 @@ systemctl start pve-usv-agent.service</code></pre>
             <tr id="ev-4007"><td><b>4007</b></td><td>Einstellung außerhalb des Bereichs — korrigiert<br><span class="pill warn">Warnung</span></td><td>Ein gespeicherter Wert lag außerhalb seines Bereichs und wurde beim Laden korrigiert; das Detail nennt den verwendeten Wert. Unter Einstellungen prüfen.</td></tr>
             <tr id="ev-4008"><td><b>4008</b></td><td>Akkureserve kürzer als der Shutdown<br><span class="pill warn">Warnung</span></td><td>Der Shutdown im ungünstigsten Fall dauert länger als die Restlaufzeit, die der Auslöser lässt. Schwelle erhöhen oder Timeouts verkürzen.</td></tr>
             <tr id="ev-4009"><td><b>4009</b></td><td>Dry-Run ist an<br><span class="pill warn">Warnung</span></td><td>Die Ziele sind bereit, aber Dry-Run ist noch an: Die Engine protokolliert nur, was sie täte. Nach dem Testen ausschalten.</td></tr>
+            <tr id="ev-4010"><td><b>4010</b></td><td>USV-Abschaltung an, aber die USV versorgt keinen Host<br><span class="pill warn">Warnung</span></td><td>Konfigurationshinweis: Das Abschalten ist für eine USV eingeschaltet, der kein aktiver Host zugeordnet ist; sie wird daher nie abgeschaltet. Hosts zuordnen oder das Abschalten ausschalten.</td></tr>
           </tbody>
         </table>
         <h3>Die Appliance</h3>
