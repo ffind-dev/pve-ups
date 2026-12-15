@@ -687,6 +687,9 @@ async def power_off_check(cfg: NutConfig) -> PowerOffResult:
     parts = [
         f"{CMD_RETURN} is available." if usable
         else f"The UPS does not offer {CMD_RETURN}, so it cannot be powered off from here.",
+        f"{CMD_REBOOT} is available, for mains returning before the cut." if CMD_REBOOT in cmds
+        else f"The UPS does not offer {CMD_REBOOT}: if mains returns before the cut, its "
+             f"output may stay off (event 1025).",
         f"Test not available: {missing}." if missing else "The test can run on this UPS.",
     ]
     return PowerOffResult(usable, " ".join(parts), commands=cmds,

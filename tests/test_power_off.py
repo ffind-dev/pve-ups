@@ -132,6 +132,11 @@ async def test_check_lists_commands_and_offers_the_test_only_when_it_can_run():
     async with _srv() as srv:
         res = await nut.power_off_check(_cfg(srv.port))
     assert res.test_available and res.commands == ALL_CMDS and srv.sent == []
+    assert "shutdown.reboot is available" in res.message
+
+    async with _srv(commands=["shutdown.return", "shutdown.stop"]) as srv:
+        res = await nut.power_off_check(_cfg(srv.port))
+    assert res.ok and "does not offer shutdown.reboot" in res.message
 
     async with _srv(commands=APC_CMDS) as srv:
         res = await nut.power_off_check(_cfg(srv.port))
