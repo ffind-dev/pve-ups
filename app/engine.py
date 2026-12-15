@@ -964,6 +964,9 @@ class Engine:
             on_battery_now = any(
                 rt.state.on_battery or rt.on_battery_since is not None
                 for rt in self.ups_rt.values()
+            ) or any(  # a UPS power-off countdown that a power cycle may still replace
+                r.get("sent") and not r.get("cycled") and not r.get("feeds_this_host")
+                for r in self.power_off_state.values()
             )
             interval = (
                 self.cfg.thresholds.poll_interval_battery_s
@@ -1367,9 +1370,9 @@ class Engine:
                     await self._fire_stage(retry)
             failed_earlier += await self._fire_stage(staged)
 
-        # Right after the last stage: with a ``this_host`` that is right after it accepted.
-        if had_eligible:
-            await self._maybe_power_off()
+        # After the last stage, and on every poll: a UPS may become decidable without any
+        # host being due (a failed this_host whose feed came back no longer holds it).
+        await self._maybe_power_off()
 
         # Clear the aggregate once nothing is pending, committed or still due. The last
         # condition matters for a cluster that is being held back: no host of it is
@@ -4293,7 +4296,9 @@ class Engine:
             failed = self.host_states.get(h.key, {}).get("shutdown_state") == "failed"
             if failed and self.host_fired.get(h.key):
                 return "failed"  # attempts used up: _fire_host latched it as done
-            if (failed or self.host_fired.get(h.key) or self._host_trigger_reason(h)
+            # A failed attempt with retries left counts only while it is still due: once
+            # its feed is back, no retry comes, and the other UPS devices go on without it.
+            if (self.host_fired.get(h.key) or self._host_trigger_reason(h)
                     or h.key in self.cluster_unit_hosts):
                 return "waiting"
         return "none"
@@ -4453,8 +4458,8 @@ class Engine:
             if res.ok:
                 await self._emit(
                     EV.UPS_POWER_CYCLE_SENT(f"UPS {u.label}: power cycle sent", ups=u.id),
-                    f"Mains has been back for {int(MAINS_STABLE_S)} s, about {int(left)} s "
-                    f"before the cut, so {sources.CMD_REBOOT} replaces it: the output goes "
+                    f"Mains has been back for {int((_now() - since).total_seconds())} s, "
+                    f"about {int(left)} s before the cut, so {sources.CMD_REBOOT} replaces it: the output goes "
                     f"off and comes back on by itself, and the hosts boot if their BIOS "
                     f"powers on with AC. {res.message}",
                     db.WARNING,

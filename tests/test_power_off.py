@@ -482,21 +482,56 @@ async def test_mains_back_before_the_cut_forces_a_power_cycle_once_mains_is_stab
     assert len(io.calls) == 2  # once
 
 
-async def test_a_mains_flicker_never_power_cycles(monkeypatch):
-    # mains -> battery -> mains within a few polls: the count starts again each time, and
-    # by the time mains has held long enough the cut is too close, so nothing is sent.
+async def test_a_mains_flicker_restarts_the_stability_count(monkeypatch):
+    # mains -> battery -> mains within a few polls: each drop starts the count again, so
+    # the cycle only goes out once mains has really held (delay 180 s, plenty left).
+    tick = _clock(monkeypatch)
+    io = RecIO()
+    eng, _ = _engine([_h("pve01")], io=io)
+    _low(eng, "a")
+    await eng._evaluate()
+    for state in (_mains, _mains, _low, _mains, _mains, _low, _mains, _mains, _mains):
+        tick(8)
+        state(eng, "a")
+        await eng._evaluate()
+    # 3 mains polls in a row, but only 16 s since the last drop: nothing yet.
+    assert io.calls == [("a", "shutdown.return")]
+    tick(20)
+    await eng._evaluate()
+    assert io.calls == [("a", "shutdown.return"), ("a", "shutdown.reboot")]
+
+
+async def test_no_power_cycle_when_mains_holds_too_close_to_the_cut(monkeypatch):
     tick = _clock(monkeypatch)
     io = RecIO()
     eng, _ = _engine([_h("pve01")], io=io)
     eng.cfg.ups[0].power_off.delay_s = 60
     _low(eng, "a")
     await eng._evaluate()
-    for state in (_mains, _low, _mains, _low, _mains, _mains, _mains, _mains, _mains):
+    tick(24)  # mains returns 24 s into the countdown: it holds 30 s only 6 s before the cut
+    _mains(eng, "a")
+    for _ in range(5):
         tick(8)
-        state(eng, "a")
         await eng._evaluate()
-    assert io.calls == [("a", "shutdown.return")]
+    assert io.calls == [("a", "shutdown.return")]  # shutdown.return brings it back
     assert eng.power_off_state["a"]["cycled"]
+
+
+async def test_a_failed_this_host_whose_feed_recovered_does_not_hold_the_others():
+    # this_host (on A) fails once, then A is back: no retry comes, so B, still on battery
+    # with its host down, is decided the no-this_host way.
+    io = RecIO(host_ok=lambda h: not h.this_host)
+    eng, _ = _engine(
+        [_h("pve01", ups_ids=["b"], order=1), _h("self", ups_ids=["a"], this_host=True)],
+        ups=("a", "b"), io=io,
+    )
+    _low(eng, "a")
+    _low(eng, "b")
+    await eng._evaluate()
+    assert io.calls == []
+    _mains(eng, "a")
+    await eng._evaluate()
+    assert io.calls == [("b", "shutdown.return")]
 
 
 async def test_no_power_cycle_after_the_cut_or_with_this_host():
