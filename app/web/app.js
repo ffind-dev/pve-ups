@@ -698,7 +698,7 @@ const DEFAULT_PORTS = { snmp: 161, nut: 3493 };
 const HOST_TYPES = [["pve", t("htype.pve")], ["pbs", t("htype.pbs")]];
 const HOST_DEFAULT_PORTS = { pve: 8006, pbs: 8007 };
 // UPS power-off (#45): the allowlist, nothing else is offered.
-const POWER_OFF_CMDS = [["shutdown.return", "shutdown.return"], ["driver.killpower", "driver.killpower"]];
+const POWER_OFF_CMDS = [["shutdown.return", "shutdown.return"]];
 const TRISTATE = [["", t("tristate.global")], ["on", t("tristate.on")], ["off", t("tristate.off")]];
 // Order and values mirror config.WebhookFormat / WebhookLevel (tests/test_i18n.py checks it).
 const WEBHOOK_FORMATS = [["json", t("whfmt.json")], ["teams", t("whfmt.teams")], ["text", t("whfmt.text")], ["slack", t("whfmt.slack")], ["discord", t("whfmt.discord")], ["ntfy", t("whfmt.ntfy")], ["custom", t("whfmt.custom")]];

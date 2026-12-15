@@ -35,7 +35,7 @@ rather than replacing it:
 - **Vendor-neutral, but not naive about vendors** — the standard RFC 1628 UPS MIB via
   SNMP v1/v2c/v3 (pure-Python, no net-snmp), automatically switching to a vendor MIB where
   the standard falls short (APC PowerNet, CyberPower), or any existing NUT server as a
-  read-only client.
+  client (read-only unless the optional UPS power-off is switched on).
 - **NUT stays a driver, never the brain** — PVE-UPS reads variables from `upsd` (and, only
   if you switch on the optional UPS power-off, sends that one command). No `upsmon`, no `upssched`, no shutdown scripts: the thresholds, the host policy and the
   decision stay in the appliance, where you can see them.
@@ -406,12 +406,12 @@ when mains returns (with the BIOS set to power on after AC loss).
   `this_host`, after the last stage. Only when every enabled host that UPS feeds (empty
   `ups_ids` = every UPS) accepted its shutdown — otherwise nothing is sent and a critical
   event says why. At most once per UPS and outage; bounded to a few seconds.
-- **What:** `shutdown.return` (preferred: off after the delay, back on with mains) or
-  `driver.killpower` (NUT 2.8.1+, needs `allow_killpower` in `ups.conf`). The delay is an
+- **What:** `shutdown.return` (off after the delay, back on with mains). The delay is an
   explicit setting: PVE-UPS sets `ups.delay.shutdown`, reads it back, and sends nothing if
   the driver keeps a shorter value. The result is verified with upsd's command tracking
   where available, otherwise with `ups.timer.shutdown`. `load.off*` and `shutdown.stayoff`
-  are never sent: they leave the output off.
+  are never sent: they leave the output off. `driver.killpower` is not offered either:
+  usbhid-ups may fall back to `load.off.delay` with its own short delay.
 - **Mains back before the cut:** if PVE-UPS is still running (no `this_host` configured),
   it sends `shutdown.reboot` so the output comes back whatever mains does. It never
   cancels the cut with `shutdown.stop`: the hosts are already off and would stay off.
@@ -433,8 +433,7 @@ when mains returns (with the BIOS set to power on after AC loss).
       actions = SET
   ```
 
-  Add `shutdown.reboot` to `instcmds` for the mains-returns case, or `driver.killpower`
-  if you use that command.
+  Add `shutdown.reboot` to `instcmds` for the mains-returns case.
 
 ## Default triggers
 

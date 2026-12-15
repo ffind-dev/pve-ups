@@ -95,7 +95,7 @@ async def test_missing_delay_variable_means_nothing_is_sent():
 
 
 @pytest.mark.parametrize("command", ["load.off", "load.off.delay", "shutdown.stayoff",
-                                     "shutdown.stop"])
+                                     "shutdown.stop", "driver.killpower"])
 async def test_only_allowlisted_commands_are_ever_sent(command):
     async with _srv(commands=ALL_CMDS + [command]) as srv:
         res = await nut.power_off(_cfg(srv.port), command)
@@ -135,7 +135,8 @@ async def test_check_lists_commands_and_offers_the_test_only_when_it_can_run():
 
     async with _srv(commands=APC_CMDS) as srv:
         res = await nut.power_off_check(_cfg(srv.port))
-    assert not res.test_available and "driver.killpower" in res.message
+    assert not res.ok and not res.test_available
+    assert "does not offer shutdown.return" in res.message
 
     async with _srv() as srv:
         srv.variables.pop("ups.timer.shutdown")
@@ -173,6 +174,8 @@ def test_existing_configs_load_unchanged_and_power_off_is_off():
     assert cfg.power_off.enabled is False and cfg.power_off.command == "shutdown.return"
     bad = NutConfig.model_validate({"type": "nut", "power_off": {"delay_s": 5}})
     assert bad.power_off.delay_s == 180 and "power_off.delay_s" in bad._corrections[0]
+    with pytest.raises(ValueError):
+        NutPowerOff(command="driver.killpower")
 
 
 # --- engine --------------------------------------------------------------------

@@ -473,7 +473,7 @@ I18N.de = {
   "cfg.poffEnabled": "USV-Ausgang abschalten",
   "cfg.poffEnabledTitle": "Einmal pro Ausfall, nur wenn jeder aktive Host dieser USV heruntergefahren wurde. Dry-Run und Simulation protokollieren nur, was gesendet würde.",
   "cfg.poffCmd": "Befehl",
-  "cfg.poffCmdTitle": "shutdown.return (empfohlen): aus nach der Verzögerung, wieder an, wenn das Netz zurück ist. driver.killpower: NUT 2.8.1+, die eigene Sequenz des Treibers; braucht allow_killpower in ups.conf.",
+  "cfg.poffCmdTitle": "shutdown.return (empfohlen): aus nach der Verzögerung, wieder an, wenn das Netz zurück ist.",
   "cfg.poffDelay": "Verzögerung (s)",
   "cfg.poffDelayTitle": "Sekunden, die die USV vor dem Abschalten wartet (ups.delay.shutdown). Muss den langsamsten Host dieser USV abdecken. Wird nach dem Setzen zurückgelesen; behält der Treiber einen kürzeren Wert, wird nichts gesendet.",
   "cfg.poffCheck": "USV-Befehle prüfen",

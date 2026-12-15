@@ -473,7 +473,7 @@ I18N.it = {
   "cfg.poffEnabled": "Spegni l'uscita dell'UPS",
   "cfg.poffEnabledTitle": "Inviato una volta per interruzione, solo se ogni host attivo di questo UPS è stato spento. Dry-run e simulazione registrano soltanto cosa verrebbe inviato.",
   "cfg.poffCmd": "Comando",
-  "cfg.poffCmdTitle": "shutdown.return (consigliato): spegne dopo il ritardo, riaccende al ritorno della rete. driver.killpower: NUT 2.8.1+, la sequenza del driver; richiede allow_killpower in ups.conf.",
+  "cfg.poffCmdTitle": "shutdown.return (consigliato): spegne dopo il ritardo, riaccende al ritorno della rete.",
   "cfg.poffDelay": "Ritardo (s)",
   "cfg.poffDelayTitle": "Secondi di attesa dell'UPS prima di spegnere l'uscita (ups.delay.shutdown). Deve coprire l'host più lento di questo UPS. Riletto dopo l'impostazione; se il driver tiene un valore più breve non viene inviato nulla.",
   "cfg.poffCheck": "Verifica comandi UPS",

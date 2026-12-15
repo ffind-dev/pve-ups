@@ -10,7 +10,7 @@ the host policy stay here. Polling only ever sends ``LIST VAR``.
 
 The one exception is the optional UPS power-off (#45), off by default: at the end of a
 shutdown it sets ``ups.delay.shutdown`` and sends one allowlisted instant command
-(``shutdown.return`` or ``driver.killpower``; ``shutdown.reboot`` only when mains returns
+(``shutdown.return``; ``shutdown.reboot`` only when mains returns
 before the cut; ``shutdown.stop`` only in the manual test). That needs a upsd user with
 ``instcmds`` rights — without one, upsd refuses and the appliance stays read-only.
 
@@ -515,9 +515,10 @@ async def probe(cfg: NutConfig) -> ProbeResult:
 # --- UPS power-off (#45) -----------------------------------------------------------
 # Off by default (NutConfig.power_off). The only instant commands this client ever sends.
 # load.off* and shutdown.stayoff are left out on purpose: they keep the output off, so
-# nothing would power the hosts on again when mains returns.
+# nothing would power the hosts on again when mains returns. driver.killpower is left out
+# too: usbhid-ups may fall back to load.off.delay with its built-in delay (~20 s), which
+# ignores the ups.delay.shutdown checked here and leaves the output off.
 CMD_RETURN = "shutdown.return"      # off after ups.delay.shutdown, back on with mains
-CMD_KILLPOWER = "driver.killpower"  # NUT 2.8.1+: the driver's own sequence
 CMD_REBOOT = "shutdown.reboot"      # only when mains returns before the cut
 CMD_STOP = "shutdown.stop"          # only in the manual test
 VAR_DELAY_SHUTDOWN = "ups.delay.shutdown"
@@ -626,7 +627,7 @@ async def power_off(cfg: NutConfig, command: str) -> PowerOffResult:
     keeps a shorter one, since the UPS could then cut a host that is still shutting down.
     The overall bound is the caller's (sources.power_off).
     """
-    if command not in (CMD_RETURN, CMD_KILLPOWER, CMD_REBOOT):
+    if command not in (CMD_RETURN, CMD_REBOOT):
         return PowerOffResult(False, f"{command} is not an allowed power-off command")
     if not cfg.configured:
         return PowerOffResult(False, "NUT server not configured")
@@ -682,14 +683,13 @@ async def power_off_check(cfg: NutConfig) -> PowerOffResult:
     except Exception as exc:  # noqa: BLE001 - a test button must never 500
         return PowerOffResult(False, _power_failure_text(cfg, exc))
     missing = _test_missing(cmds, variables)
-    usable = [c for c in (CMD_RETURN, CMD_KILLPOWER) if c in cmds]
+    usable = CMD_RETURN in cmds
     parts = [
-        f"Usable power-off commands: {', '.join(usable)}." if usable
-        else f"The UPS offers neither {CMD_RETURN} nor {CMD_KILLPOWER}, so it cannot be "
-             f"powered off from here.",
+        f"{CMD_RETURN} is available." if usable
+        else f"The UPS does not offer {CMD_RETURN}, so it cannot be powered off from here.",
         f"Test not available: {missing}." if missing else "The test can run on this UPS.",
     ]
-    return PowerOffResult(bool(usable), " ".join(parts), commands=cmds,
+    return PowerOffResult(usable, " ".join(parts), commands=cmds,
                           test_available=missing is None)
 
 

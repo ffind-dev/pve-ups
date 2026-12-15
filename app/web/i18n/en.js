@@ -473,7 +473,7 @@ I18N.en = {
   "cfg.poffEnabled": "Power off the UPS output",
   "cfg.poffEnabledTitle": "Sent once per outage, only when every enabled host this UPS feeds was shut down. Dry-run and the simulation only log what would be sent.",
   "cfg.poffCmd": "Command",
-  "cfg.poffCmdTitle": "shutdown.return (preferred): off after the delay, back on when mains returns. driver.killpower: NUT 2.8.1+, the driver's own sequence; needs allow_killpower in ups.conf.",
+  "cfg.poffCmdTitle": "shutdown.return (preferred): off after the delay, back on when mains returns.",
   "cfg.poffDelay": "Delay (s)",
   "cfg.poffDelayTitle": "Seconds the UPS waits before cutting its output (ups.delay.shutdown). Must cover the slowest host this UPS feeds. Read back after setting; nothing is sent if the driver keeps a shorter value.",
   "cfg.poffCheck": "Check UPS commands",

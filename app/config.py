@@ -246,12 +246,13 @@ class NutPowerOff(BaseModel):
     Off by default. When on, the engine sends ``command`` once per outage, after every
     enabled host this UPS feeds has accepted its shutdown, with ``ups.delay.shutdown``
     set to ``delay_s`` first. ``shutdown.return`` brings the output back when mains
-    returns; ``driver.killpower`` (NUT 2.8.1+, needs ``allow_killpower``) lets the driver
-    pick its own sequence. Commands that leave the output off for good are not offered.
+    returns. Commands that leave the output off for good are not offered, and neither is
+    ``driver.killpower``: usbhid-ups may fall back to ``load.off.delay`` with its built-in
+    delay, ignoring the one checked here.
     """
 
     enabled: bool = False
-    command: Literal["shutdown.return", "driver.killpower"] = "shutdown.return"
+    command: Literal["shutdown.return"] = "shutdown.return"
     # Seconds the UPS waits before cutting the output. Has to cover the slowest host it
     # feeds; nothing here can know that time, so it is the operator's explicit setting.
     delay_s: int = 180
