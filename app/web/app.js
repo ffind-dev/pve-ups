@@ -816,7 +816,7 @@ function addUpsCard(u, open) {
         <div class="row">
           <label class="chkline" title="${esc(t("cfg.poffEnabledTitle"))}"><input class="u_poff_on" type="checkbox" ${po.enabled ? "checked" : ""} /> ${esc(t("cfg.poffEnabled"))}</label>
           <label title="${esc(t("cfg.poffCmdTitle"))}">${esc(t("cfg.poffCmd"))} <select class="u_poff_cmd">${opts(POWER_OFF_CMDS, po.command || "shutdown.return")}</select></label>
-          <label title="${esc(t("cfg.poffDelayTitle"))}">${esc(t("cfg.poffDelay"))} <input class="u_poff_delay" type="number" min="60" max="3600" value="${po.delay_s ?? 180}" /></label>
+          <label title="${esc(t("cfg.poffDelayTitle"))}">${esc(t("cfg.poffDelay"))} <input class="u_poff_delay" type="number" min="60" max="3600" value="${po.delay_s ?? 300}" /></label>
         </div>
         <div class="row" style="margin:0;align-items:center">
           <button class="btn-ghost btn-sm u_poff_check" style="flex:0 0 auto">${esc(t("cfg.poffCheck"))}</button>
@@ -928,7 +928,7 @@ function upsFromCard(div) {
       power_off: {
         enabled: q(".u_poff_on").checked,
         command: q(".u_poff_cmd").value,
-        delay_s: Number(q(".u_poff_delay").value || 180),
+        delay_s: Number(q(".u_poff_delay").value || 300),
       },
     });
   }

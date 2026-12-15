@@ -558,7 +558,7 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           host that could not be shut down means no command and a critical event
           (<a href="#ev-1022">1022</a>). At most once per UPS and outage.</li>
           <li><b>What:</b> <code>shutdown.return</code>, which switches the output off after
-          the delay and on again with mains. The <b>delay</b> (default 180&nbsp;s, at least
+          the delay and on again with mains. The <b>delay</b> (default 300&nbsp;s, at least
           60&nbsp;s) has to cover the slowest host this UPS feeds, its guests' shutdown
           timeouts included. PVE-UPS sets <code>ups.delay.shutdown</code>, reads it back,
           and sends nothing if the driver keeps a shorter value.</li>

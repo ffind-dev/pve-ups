@@ -178,8 +178,8 @@ def test_existing_configs_load_unchanged_and_power_off_is_off():
     cfg = NutConfig.model_validate({"type": "nut", "host": "192.0.2.5", "ups_name": "ups"})
     assert cfg.power_off.enabled is False and cfg.power_off.command == "shutdown.return"
     bad = NutConfig.model_validate({"type": "nut", "power_off": {"delay_s": 5}})
-    assert bad.power_off.delay_s == 180 and "power_off.delay_s" in bad._corrections[0]
-    assert NutPowerOff(delay_s=30).delay_s == 180  # below the 60 s minimum
+    assert bad.power_off.delay_s == 300 and "power_off.delay_s" in bad._corrections[0]
+    assert NutPowerOff(delay_s=30).delay_s == 300  # below the 60 s minimum
     assert NutPowerOff(delay_s=60).delay_s == 60
 
 
@@ -227,7 +227,8 @@ def _engine(hosts, ups=("a",), dry_run=False, io=None, enabled=True):
     cfg = AppConfig(
         dry_run=dry_run,
         ups=[NutConfig(id=u, name=u.upper(), host="192.0.2.1", ups_name="ups",
-                       power_off=NutPowerOff(enabled=enabled)) for u in ups],
+                       # 180 s, not the default: the timing tests below count on it.
+                       power_off=NutPowerOff(enabled=enabled, delay_s=180)) for u in ups],
         hosts=hosts,
         thresholds=Thresholds(on_battery_seconds=None, runtime_below_minutes=5,
                               charge_below_percent=None, on_battery_low=False),

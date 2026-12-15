@@ -575,7 +575,7 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           einmal je USV und Ausfall.</li>
           <li><b>Was:</b> <code>shutdown.return</code>, das den Ausgang nach der Verzögerung
           ab- und mit dem Netz wieder einschaltet. Die <b>Verzögerung</b> (Standard
-          180&nbsp;s, mindestens 60&nbsp;s) muss den langsamsten Host dieser USV abdecken,
+          300&nbsp;s, mindestens 60&nbsp;s) muss den langsamsten Host dieser USV abdecken,
           einschließlich der Shutdown-Timeouts seiner Gäste. PVE-UPS setzt
           <code>ups.delay.shutdown</code>, liest den Wert zurück und sendet nichts, wenn der
           Treiber einen kürzeren behält.</li>

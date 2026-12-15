@@ -257,8 +257,12 @@ class NutPowerOff(BaseModel):
     command: str = "shutdown.return"
     # Seconds the UPS waits before cutting the output. Has to cover the slowest host it
     # feeds, guests' shutdown timeouts included; nothing here can know that time, so it is
-    # the operator's explicit setting. At least 60 s.
-    delay_s: int = 180
+    # the operator's explicit setting. At least 60 s. The default of 300 s covers Proxmox's
+    # default guest shutdown timeout (180 s) plus the host's own shutdown, stays inside the
+    # runtime reserve of the default triggers (runtime under 10 min), and below the 600 s
+    # some drivers cap ups.delay.shutdown at (nutdrv_qx), where a refused read-back would
+    # mean no power-off at all.
+    delay_s: int = 300
 
     _corrections: list[str] = PrivateAttr(default_factory=list)
 

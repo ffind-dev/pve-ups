@@ -13,11 +13,11 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 ### Added
 - **Optional UPS power-off for NUT UPS devices** (#45), off by default: once every enabled
   host a UPS feeds has accepted its shutdown (right after `this_host`, or after the last
-  stage), PVE-UPS sets `ups.delay.shutdown`, reads it back and sends `shutdown.return`,
-  verified by command tracking or `ups.timer.shutdown`. If mains returns before the cut
-  while PVE-UPS still runs and holds for 30 s, it sends `shutdown.reboot` (and
-  `shutdown.return` again if mains drops before that cut). Dry-run and the
-  simulations only log what they would send. The UPS form shows the UPS's `LIST CMD` and
+  stage), PVE-UPS sets `ups.delay.shutdown` (default 300 s, at least 60 s), reads it back
+  and sends `shutdown.return`, verified by command tracking or `ups.timer.shutdown`. If
+  mains returns before the cut while PVE-UPS still runs and holds for 30 s, it sends
+  `shutdown.reboot` (and `shutdown.return` again if mains drops before that cut). Dry-run
+  and the simulations only log what they would send. The UPS form shows the UPS's `LIST CMD` and
   offers a countdown test where the UPS supports `shutdown.stop`. New events 1020–1027 and 4010.
 
 ## [4.5.1] - 2026-12-04
