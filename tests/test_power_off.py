@@ -176,8 +176,20 @@ def test_existing_configs_load_unchanged_and_power_off_is_off():
     assert bad.power_off.delay_s == 180 and "power_off.delay_s" in bad._corrections[0]
     assert NutPowerOff(delay_s=30).delay_s == 180  # below the 60 s minimum
     assert NutPowerOff(delay_s=60).delay_s == 60
-    with pytest.raises(ValueError):
-        NutPowerOff(command="driver.killpower")
+
+
+def test_a_config_saved_with_driver_killpower_loads_corrected(tmp_path):
+    # The first version offered driver.killpower; such a config must still start.
+    from app.config import load_config
+
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "ups:\n- {type: nut, id: n1, host: 192.0.2.5, ups_name: ups,\n"
+        "   power_off: {enabled: true, command: driver.killpower}}\n"
+    )
+    cfg = load_config(path)
+    assert cfg.ups[0].power_off.command == "shutdown.return"
+    assert any("driver.killpower" in c for c in cfg.value_corrections())
 
 
 # --- engine --------------------------------------------------------------------

@@ -252,7 +252,9 @@ class NutPowerOff(BaseModel):
     """
 
     enabled: bool = False
-    command: Literal["shutdown.return"] = "shutdown.return"
+    # Only shutdown.return is offered. A str, not a Literal: a config saved by the first
+    # version (driver.killpower) must load corrected, not stop the service (_repair).
+    command: str = "shutdown.return"
     # Seconds the UPS waits before cutting the output. Has to cover the slowest host it
     # feeds, guests' shutdown timeouts included; nothing here can know that time, so it is
     # the operator's explicit setting. At least 60 s.
@@ -263,6 +265,11 @@ class NutPowerOff(BaseModel):
     @model_validator(mode="after")
     def _repair_ranges(self) -> "NutPowerOff":
         _repair(self, "delay_s", lo=60, hi=3600)
+        if self.command != "shutdown.return":
+            self._corrections.append(
+                f"command={self.command!r} is not offered, using 'shutdown.return'"
+            )
+            self.command = "shutdown.return"
         return self
 
 
