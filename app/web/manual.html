@@ -687,7 +687,12 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
         </ul>
         <p>Multiple due hosts are shut down <b>in stages</b>, following the “Order” field —
         ascending, so <b>0 goes first</b>: everything sharing a number is commanded <i>at
-        the same time</i>, and the next stage only starts once that one is done. The host
+        the same time</i>, and the next stage starts as soon as this stage's commands have
+        been <b>accepted</b>. PVE-UPS does not wait for the machines to actually power off:
+        Proxmox only queues a task for it, so the stages follow each other within seconds.
+        The order decides who receives its command first, not who is off first. If a
+        cluster preparation is switched on (such as disarming HA), it runs once before the
+        first stage and is read back before the first node receives its command. The host
         carrying the appliance itself (<code>this_host</code>) always forms the <b>last</b>
         stage regardless of its number, so it can still shut down the others. Tip: attach
         the appliance host to <i>all</i> UPS devices so it reliably becomes due last. The
@@ -695,8 +700,8 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
         <p>Every command also carries a <b>hard deadline</b> (“Host shutdown timeout”). Both
         together mean a machine that stops responding cannot hold up its stage peers, the
         stages behind it, or the battery countdown itself. Use the order field when one
-        target genuinely has to go down before another — otherwise leaving them equal is
-        both faster and safer.</p>
+        target genuinely has to receive its command before another — otherwise leaving
+        them equal is both faster and safer.</p>
         <p>If a required UPS recovers (mains returns), a shutdown that has not been executed
         yet is <b>aborted</b> and the state is reset.</p>
         <p>A shutdown that <i>was</i> sent stays latched — a machine on its way down must not

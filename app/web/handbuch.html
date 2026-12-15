@@ -709,18 +709,23 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
         </ul>
         <p>Mehrere fällige Hosts werden <b>in Stufen</b> abgeschaltet, gemäß dem Feld
         „Reihenfolge" — aufsteigend, die <b>0 kommt also zuerst</b>: alles mit derselben
-        Zahl wird <i>gleichzeitig</i> angewiesen, und die nächste Stufe startet erst, wenn
-        diese durch ist. Der Host, der die Appliance selbst trägt (<code>this_host</code>),
-        bildet unabhängig von seiner Zahl immer die <b>letzte</b> Stufe, damit er die
-        übrigen noch abschalten kann. Tipp: den Appliance-Host an <i>alle</i> USVs hängen,
-        damit er zuverlässig zuletzt fällig wird. Der Wizard zeigt die daraus entstehende
-        Abschaltfolge live unter der Host-Liste an.</p>
+        Zahl wird <i>gleichzeitig</i> angewiesen, und die nächste Stufe startet, sobald die
+        Befehle dieser Stufe <b>angenommen</b> sind. Auf das tatsächliche Ausschalten wartet
+        PVE-UPS nicht: Proxmox legt dafür nur einen Task an, die Stufen folgen also binnen
+        Sekunden aufeinander. Die Reihenfolge garantiert, wer seinen Befehl zuerst bekommt,
+        nicht, wer zuerst aus ist. Ist eine Cluster-Vorbereitung eingeschaltet (etwa HA
+        deaktivieren), läuft sie einmal vor der ersten Stufe und wird zurückgelesen, bevor
+        der erste Knoten seinen Befehl bekommt. Der Host, der die Appliance selbst trägt
+        (<code>this_host</code>), bildet unabhängig von seiner Zahl immer die <b>letzte</b>
+        Stufe, damit er die übrigen noch abschalten kann. Tipp: den Appliance-Host an
+        <i>alle</i> USVs hängen, damit er zuverlässig zuletzt fällig wird. Der Wizard zeigt
+        die daraus entstehende Abschaltfolge live unter der Host-Liste an.</p>
         <p>Jeder Befehl hat zusätzlich eine <b>harte Obergrenze</b>
         („Host-Shutdown-Timeout"). Beides zusammen bedeutet: eine Maschine, die nicht mehr
         antwortet, kann weder ihre Stufenpartner noch die nachfolgenden Stufen noch den
         Akku-Countdown selbst aufhalten. Das Reihenfolge-Feld also nur nutzen, wenn ein Ziel
-        wirklich vor einem anderen herunter muss — sonst ist „gleiche Zahl" schneller und
-        sicherer.</p>
+        seinen Befehl wirklich vor einem anderen bekommen muss — sonst ist „gleiche Zahl"
+        schneller und sicherer.</p>
         <p>Erholt sich eine erforderliche USV (Netz kehrt zurück), wird ein noch nicht
         ausgeführter Shutdown wieder <b>abgebrochen</b> und der Zustand zurückgesetzt.</p>
         <p>Ein bereits <i>gesendeter</i> Shutdown bleibt dagegen gesperrt — eine Maschine, die
