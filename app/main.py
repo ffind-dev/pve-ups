@@ -769,6 +769,10 @@ async def api_test_power_off_check(incoming: dict):
     return asdict(await sources.power_off_check(_ups_from_form(incoming)))
 
 
+# One power-off test at a time: a double click must not start two countdowns.
+_power_off_test_lock = asyncio.Lock()
+
+
 @app.post("/api/test/ups/power-off", dependencies=[Depends(require_auth)])
 async def api_test_power_off(incoming: dict):
     """The power-off test: a long countdown, checked and stopped again (#45).
@@ -779,7 +783,10 @@ async def api_test_power_off(incoming: dict):
     cfg = _ups_from_form(incoming)
     if engine.outage_active():
         raise HTTPException(status_code=409, detail="Not during an outage.")
-    res = await sources.power_off_test(cfg)
+    if _power_off_test_lock.locked():
+        raise HTTPException(status_code=409, detail="A power-off test is already running.")
+    async with _power_off_test_lock:
+        res = await sources.power_off_test(cfg)
     db.log_event(
         EV.UPS_POWER_OFF_TEST(f"UPS {cfg.label}: power-off test", ups=cfg.id),
         res.message,

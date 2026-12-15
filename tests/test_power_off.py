@@ -526,3 +526,27 @@ async def test_rearm_clears_the_once_per_outage_latch():
     eng.reset()
     assert eng.power_off_state == {}
 
+
+async def test_a_second_test_request_is_refused_while_one_runs(monkeypatch):
+    from fastapi import HTTPException
+
+    from app import main
+
+    monkeypatch.setattr(main, "engine", Engine(AppConfig()))
+    monkeypatch.setattr(main.db, "log_event", lambda *a, **kw: None)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_test(cfg):
+        started.set()
+        await release.wait()
+        return nut.PowerOffResult(True, "ok", stopped=True)
+
+    monkeypatch.setattr(main.sources, "power_off_test", slow_test)
+    form = {"id": "n1", "type": "nut", "host": "192.0.2.7", "ups_name": "ups"}
+    first = asyncio.create_task(main.api_test_power_off(form))
+    await started.wait()
+    with pytest.raises(HTTPException) as exc:
+        await main.api_test_power_off(form)
+    assert exc.value.status_code == 409
+    release.set()
+    assert (await first)["ok"]
