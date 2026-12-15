@@ -424,7 +424,9 @@ when mains returns (with the BIOS set to power on after AC loss).
   but only once mains has held for 30 s (and at least 3 polls), and only with at least
   15 s left before the cut. Otherwise it leaves the cut alone: `shutdown.return` brings
   the output back with mains. It never
-  cancels the cut with `shutdown.stop`: the hosts are already off and would stay off.
+  cancels the cut with `shutdown.stop`: the hosts are already off and would stay off. If
+  mains drops again before the cycle's cut, it sends `shutdown.return` again, so the
+  output does not come back on battery.
   **With `this_host`, PVE-UPS is gone by then, so the UPS's own behaviour decides** — some
   units cut the output and come back on mains by themselves, others stay off.
 - **Dry-run, "Simulate shutdown" and the outage simulation never send anything**; they log

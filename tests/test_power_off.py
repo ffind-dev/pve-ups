@@ -554,6 +554,43 @@ async def test_a_mains_flicker_restarts_the_stability_count(monkeypatch):
     assert io.calls == [("a", "shutdown.return"), ("a", "shutdown.reboot")]
 
 
+async def test_mains_dropping_again_after_the_cycle_sends_return_again(monkeypatch):
+    tick = _clock(monkeypatch)
+    io = RecIO()
+    eng, events = _engine([_h("pve01")], io=io)  # delay 180 s
+    _low(eng, "a")
+    await eng._evaluate()
+    _mains(eng, "a")
+    for _ in range(5):
+        tick(8)
+        await eng._evaluate()
+    assert io.calls[-1] == ("a", "shutdown.reboot")
+    # Past the original countdown, but the cycle set the delay again: still before its cut.
+    tick(150)
+    _low(eng, "a")
+    await eng._evaluate()
+    assert io.calls == [("a", "shutdown.return"), ("a", "shutdown.reboot"),
+                        ("a", "shutdown.return")]
+    tick(8)
+    await eng._evaluate()
+    assert len(io.calls) == 3  # once per drop
+
+    # After the cycle's cut, a drop changes nothing: the UPS decides from there.
+    io = RecIO()
+    eng, _ = _engine([_h("pve01")], io=io)
+    _low(eng, "a")
+    await eng._evaluate()
+    _mains(eng, "a")
+    for _ in range(5):
+        tick(8)
+        await eng._evaluate()
+    tick(200)
+    await eng._evaluate()
+    _low(eng, "a")
+    await eng._evaluate()
+    assert io.calls == [("a", "shutdown.return"), ("a", "shutdown.reboot")]
+
+
 async def test_no_power_cycle_when_mains_holds_too_close_to_the_cut(monkeypatch):
     tick = _clock(monkeypatch)
     io = RecIO()

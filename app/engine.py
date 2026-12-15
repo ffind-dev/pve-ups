@@ -965,7 +965,8 @@ class Engine:
                 rt.state.on_battery or rt.on_battery_since is not None
                 for rt in self.ups_rt.values()
             ) or any(  # a UPS power-off countdown that a power cycle may still replace
-                r.get("sent") and not r.get("cycled") and not r.get("feeds_this_host")
+                r.get("sent") and not r.get("feeds_this_host")
+                and (not r.get("cycled") or r.get("cycled_at"))
                 for r in self.power_off_state.values()
             )
             interval = (
@@ -4447,13 +4448,18 @@ class Engine:
         a flicker followed by another drop would bring the output back on battery, and the
         hosts would boot into the outage with nothing left to shut them down. And only with
         POWER_CYCLE_MIN_LEFT_S still to go before the cut; later, shutdown.return brings
-        the output back with mains anyway.
+        the output back with mains anyway. If mains drops again before the cycle's cut,
+        shutdown.return goes out once more (_power_off_again).
         """
         for u in self.cfg.ups:
             rec = self.power_off_state.get(u.id)
             rt = self.ups_rt.get(u.id)
-            if (not rec or not rec["sent"] or rec["feeds_this_host"] or rec.get("cycled")
-                    or rt is None):
+            if not rec or not rec["sent"] or rec["feeds_this_host"] or rt is None:
+                continue
+            if rec.get("cycled_at"):
+                await self._power_off_again(u, rt, rec)
+                continue
+            if rec.get("cycled"):
                 continue
             left = rec["delay_s"] - (_now() - rec["at"]).total_seconds()
             if left <= POWER_CYCLE_MIN_LEFT_S:
@@ -4471,6 +4477,8 @@ class Engine:
             rec["cycled"] = True
             res = await self.io.power_cycle(u)
             if res.ok:
+                # power_cycle set the delay again: the cut now counts from here.
+                rec.update(cycled_at=_now(), delay_s=res.delay_s or rec["delay_s"])
                 await self._emit(
                     EV.UPS_POWER_CYCLE_SENT(f"UPS {u.label}: power cycle sent", ups=u.id),
                     f"Mains has been back for {int((_now() - since).total_seconds())} s, "
@@ -4488,6 +4496,44 @@ class Engine:
                     f"the hosts on by hand if needed.",
                     db.CRITICAL,
                 )
+
+    async def _power_off_again(self, u: UpsBase, rt, rec: dict) -> None:
+        """Mains dropped again after the power cycle, before its cut (#45).
+
+        After the cycle some UPSes bring the output back on battery, and the hosts would
+        boot into the outage with nothing left to shut them down (host_fired is still
+        latched). shutdown.return instead keeps the output off until mains is back. It
+        then counts as a fresh power-off, so a later stable mains may cycle it again.
+        """
+        left = rec["delay_s"] - (_now() - rec["cycled_at"]).total_seconds()
+        if left <= 0:
+            rec.pop("cycled_at")  # the cycle's cut has run: the UPS decides from here
+            return
+        if not (rt.state.reachable and rt.state.on_battery):
+            return
+        rec.pop("cycled_at")
+        po = u.power_off  # type: ignore[attr-defined]
+        res = await self.io.power_off(u, po.command)
+        if res.ok:
+            rec.update(at=_now(), delay_s=res.delay_s or po.delay_s, cycled=False,
+                       mains_polls=0)
+            rec.pop("mains_since", None)
+            await self._emit(
+                EV.UPS_POWER_OFF_SENT(f"UPS {u.label}: power-off sent again", ups=u.id),
+                f"Mains dropped again about {int(left)} s before the power cycle's cut, "
+                f"so {po.command} replaces it: the output stays off until mains returns. "
+                f"{res.message}",
+                db.WARNING,
+            )
+        else:
+            await self._emit(
+                EV.UPS_POWER_OFF_FAILED(f"UPS {u.label}: power-off FAILED", ups=u.id),
+                f"Mains dropped again about {int(left)} s before the power cycle's cut, "
+                f"but {po.command} could not be sent: {res.message} The UPS may bring "
+                f"its output back on battery after the cycle, and the hosts would boot "
+                f"into the outage — check it.",
+                db.CRITICAL,
+            )
 
     # -- outage replay (#59) ------------------------------------------------------
     def _trace_topology(self) -> dict:
