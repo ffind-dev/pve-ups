@@ -10,15 +10,41 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-15
+
+A release about the end of an outage. A short outage used to leave every host off: the
+UPS never cut its output, so the hosts' firmware never saw power return. A NUT UPS can now
+be told to switch its output off once the hosts it feeds are down, and the hosts start
+again with mains.
+
+New setting: `power_off` on a NUT UPS entry (off by default). No existing config needs
+editing.
+
+### Highlights
+- **Power off the UPS output after the shutdown** (NUT, optional, #45; thanks @olliemaller):
+  once every host a UPS feeds is down, it switches its output off after a delay and back on
+  with mains, so the hosts start again after a short outage.
+- **Only when it is safe**: never while a host it feeds is still running, with a delay
+  that is set and read back (default 300 s), a power cycle if mains returns before the cut
+  while the appliance still runs, and nothing sent in dry-run or a simulation.
+- **Check and test from the UPS card**: "Check UPS commands" lists what the UPS offers,
+  and a countdown test proves the commands before an outage does.
+
 ### Added
-- **Optional UPS power-off for NUT UPS devices** (#45), off by default: once every enabled
-  host a UPS feeds has accepted its shutdown (right after `this_host`, or after the last
-  stage), PVE-UPS sets `ups.delay.shutdown` (default 300 s, at least 60 s), reads it back
-  and sends `shutdown.return`, verified by command tracking or `ups.timer.shutdown`. If
-  mains returns before the cut while PVE-UPS still runs and holds for 30 s, it sends
-  `shutdown.reboot` (and `shutdown.return` again if mains drops before that cut). Dry-run
-  and the simulations only log what they would send. The UPS form shows the UPS's `LIST CMD` and
-  offers a countdown test where the UPS supports `shutdown.stop`. New events 1020–1027 and 4010.
+- **Optional UPS power-off for NUT UPS devices** (#45, thanks @olliemaller), off by
+  default: once every enabled host a UPS feeds has accepted its shutdown (right after
+  `this_host`, or after the last stage), PVE-UPS sets `ups.delay.shutdown` (default 300 s,
+  at least 60 s), reads it back and sends `shutdown.return`, verified by command tracking
+  or `ups.timer.shutdown`. If mains returns before the cut while PVE-UPS still runs and
+  holds for 30 s, it sends `shutdown.reboot` (and `shutdown.return` again if mains drops
+  before that cut). Dry-run and the simulations only log what they would send. The UPS
+  form shows the UPS's `LIST CMD` and offers a countdown test where the UPS supports
+  `shutdown.stop`. New events 1020–1027 and 4010.
+
+### Changed
+- **The manuals say what a shutdown stage waits for** (#64): the next stage starts once
+  the previous stage's shutdown commands were accepted, not once those hosts are off, and
+  a cluster preparation runs once before the first stage.
 
 ## [4.5.1] - 2026-12-04
 
@@ -1610,7 +1636,8 @@ keep working).
   needs; a legacy `notifications.smtp` config key is ignored on load and dropped on the
   next save.
 
-[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.5.0...HEAD
+[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.6.0...HEAD
+[4.6.0]: https://github.com/ffind-dev/pve-ups/compare/v4.5.1...v4.6.0
 [4.5.1]: https://github.com/ffind-dev/pve-ups/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/ffind-dev/pve-ups/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/ffind-dev/pve-ups/compare/v4.3.0...v4.4.0

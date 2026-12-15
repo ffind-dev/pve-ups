@@ -171,7 +171,7 @@
   <header class="topbar">
     <span class="brand">
       <svg class="mark icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 8.5 8 11 4.6-2.5 8-6 8-11V5l-8-3z"/></svg>
-      PVE-UPS <span class="sub">Benutzerhandbuch · v4.5.1</span>
+      PVE-UPS <span class="sub">Benutzerhandbuch · v4.6.0</span>
     </span>
     <span class="spacer"></span>
     <a class="btn" href="https://github.com/ffind-dev/pve-ups" target="_blank"
@@ -2072,6 +2072,20 @@ systemctl start pve-usv-agent.service</code></pre>
         <p class="muted">Vereinfachte, nutzersichtbare Highlights. Der vollständige technische
         Verlauf steht im <a href="https://github.com/ffind-dev/pve-ups/blob/main/CHANGELOG.md"
         target="_blank" rel="noopener">Changelog des GitHub-Repositories</a>.</p>
+
+        <div class="cl-ver">4.6.0 <span class="date">2026</span></div>
+        <ul>
+          <li><b>USV-Ausgang nach dem Shutdown abschalten</b> (NUT, optional): Sind alle Hosts
+          einer USV aus, schaltet sie ihren Ausgang nach einer Verzögerung ab und mit dem Netz
+          wieder ein, damit die Hosts nach einem kurzen Ausfall wieder starten. Siehe
+          <a href="#nut-poweroff">USV-Ausgang abschalten</a>.</li>
+          <li><b>Nur, wenn es sicher ist</b>: nie, solange ein versorgter Host noch läuft, mit
+          einer Verzögerung, die gesetzt und zurückgelesen wird (Standard 300&nbsp;s), einem
+          Aus/Ein-Zyklus, wenn das Netz vor dem Abschalten zurückkommt und die Appliance noch
+          läuft, und ohne jeden Befehl im Dry-Run oder in einer Simulation.</li>
+          <li><b>Prüfen und testen in der USV-Karte</b>: „USV-Befehle prüfen“ zeigt, was die USV
+          anbietet, und ein Countdown-Test beweist die Befehle, bevor es ein Ausfall tut.</li>
+        </ul>
 
         <div class="cl-ver">4.5.1 <span class="date">2026</span></div>
         <ul>
