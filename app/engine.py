@@ -4346,8 +4346,10 @@ class Engine:
                 if self.host_fired.get(h.key) or self._host_trigger_reason(h)
                 or h.key in self.cluster_unit_hosts
             ]
-            if phase != "going" and any(not self.host_fired.get(h.key) for h in up):
-                continue  # a host not due yet, or one still being shut down or retried
+            # Wait while a host is not due yet or still being shut down or retried; once one
+            # was given up on (fired and still up) the outcome is a withhold either way.
+            if phase != "going" and up and not any(self.host_fired.get(h.key) for h in up):
+                continue
             due.append(self._power_off_ups(u, fed, up, due_up))
         # Concurrently: after this_host accepted, the appliance has seconds left, not a
         # power-off budget per UPS.
@@ -4399,9 +4401,10 @@ class Engine:
                 db.WARNING,
             )
             return
+        sent_at = _now()  # before the call, so the cut is never counted late
         res = await self.io.power_off(u, po.command)
         if res.ok:
-            rec.update(sent=True, at=_now(), delay_s=res.delay_s or po.delay_s)
+            rec.update(sent=True, at=sent_at, delay_s=res.delay_s or po.delay_s)
             await self._emit(
                 EV.UPS_POWER_OFF_SENT(f"UPS {u.label}: power-off sent", ups=u.id),
                 res.message,
@@ -4478,10 +4481,11 @@ class Engine:
                     or (_now() - since).total_seconds() < MAINS_STABLE_S):
                 continue
             rec["cycled"] = True
+            sent_at = _now()  # before the call: its read-back and checks take a few seconds
             res = await self.io.power_cycle(u)
             if res.ok:
-                # power_cycle set the delay again: the cut now counts from here.
-                rec.update(cycled_at=_now(), delay_s=res.delay_s or rec["delay_s"])
+                # power_cycle set the delay again: the cut now counts from when it went out.
+                rec.update(cycled_at=sent_at, delay_s=res.delay_s or rec["delay_s"])
                 await self._emit(
                     EV.UPS_POWER_CYCLE_SENT(f"UPS {u.label}: power cycle sent", ups=u.id),
                     f"Mains has been back for {int((_now() - since).total_seconds())} s, "
@@ -4516,9 +4520,10 @@ class Engine:
             return
         rec.pop("cycled_at")
         po = u.power_off  # type: ignore[attr-defined]
+        sent_at = _now()
         res = await self.io.power_off(u, po.command)
         if res.ok:
-            rec.update(at=_now(), delay_s=res.delay_s or po.delay_s, cycled=False,
+            rec.update(at=sent_at, delay_s=res.delay_s or po.delay_s, cycled=False,
                        mains_polls=0)
             rec.pop("mains_since", None)
             await self._emit(

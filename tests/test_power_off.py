@@ -438,6 +438,22 @@ async def test_a_then_b_powers_off_both():
     assert not [c for c, _, _ in events if c in (1022, 1027)]
 
 
+async def test_a_host_given_up_on_next_to_one_on_another_feed_is_withheld_once():
+    # pve01 on A fails every attempt; pve02 is on A+B ("all") and B holds. pve01 was due
+    # and is still up, so A is withheld with one CRITICAL 1022, not left waiting.
+    io = RecIO(host_ok=lambda h: h.name != "pve01")
+    eng, events = _engine(
+        [_h("pve01", ups_ids=["a"]), _h("pve02", ups_ids=["a", "b"], ups_policy="all")],
+        ups=("a", "b"), io=io,
+    )
+    _low(eng, "a")
+    _mains(eng, "b")
+    for _ in range(engine_mod.MAX_SHUTDOWN_ATTEMPTS + 4):
+        await eng._evaluate()
+    assert io.calls == []
+    assert [(c, s) for c, s, _ in events if c == 1022] == [(1022, db.CRITICAL)]
+
+
 async def test_a_shared_host_still_on_another_feed_when_this_host_leaves_is_a_warning():
     io = RecIO()
     eng, events = _engine(

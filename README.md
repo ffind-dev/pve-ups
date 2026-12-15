@@ -407,8 +407,9 @@ when mains returns (with the BIOS set to power on after AC loss).
   otherwise after the last stage. Only when every enabled host that UPS feeds (empty
   `ups_ids` = every UPS) accepted its shutdown. A fed host that runs on another feed
   (`ups_policy: all`, not due) is "not yet": the UPS waits, and goes once that host is
-  down too. A fed host that was due but is still running means nothing is sent and a
-  critical event says why; one still on another feed when `this_host` leaves gets a
+  down too. A fed host that is still being shut down or retried makes it wait as well;
+  one that was given up on (every attempt failed) and is still running means nothing is
+  sent and a critical event says why; one still on another feed when `this_host` leaves gets a
   warning. If the outage ends without a decision (`this_host`, which it feeds, could not
   be shut down, or mains returned while some hosts were already off), an event says so. A
   UPS that does not feed a failed `this_host` goes the way it would without one. At most
