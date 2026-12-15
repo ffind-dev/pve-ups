@@ -124,6 +124,9 @@ async def probe(cfg: UpsBase) -> ProbeResult:
 # no power-off yet answers "unsupported" here (RFC 1628 upsShutdownAfterDelay could slot
 # in as an SNMP branch later).
 POWER_OFF_BUDGET_S = 8.0
+# The power cycle that replaces a pending cut when mains returns first. Named here so the
+# engine knows this module only.
+CMD_REBOOT = nut.CMD_REBOOT
 
 
 def _unsupported(cfg: UpsBase) -> nut.PowerOffResult:
@@ -145,6 +148,11 @@ async def power_off(cfg: UpsBase, command: str) -> nut.PowerOffResult:
         )
     except Exception as exc:  # noqa: BLE001 - the shutdown path must never see an exception
         return nut.PowerOffResult(False, f"{command} not sent: {exc}")
+
+
+async def power_cycle(cfg: UpsBase) -> nut.PowerOffResult:
+    """Replace a pending cut with an off-and-on-again. Same bounds as power_off."""
+    return await power_off(cfg, CMD_REBOOT)
 
 
 async def power_off_check(cfg: UpsBase) -> nut.PowerOffResult:

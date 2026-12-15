@@ -4,7 +4,7 @@ NUT side against tests/nutsim.py (a fake upsd), engine side with a recording Eng
 """
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -196,6 +196,9 @@ class RecIO(EngineIO):
         self.order.append(f"power_off:{ups.id}")
         return nut.PowerOffResult(self.ok, "sent", verified=True, delay_s=ups.power_off.delay_s)
 
+    async def power_cycle(self, ups):
+        return await self.power_off(ups, sources.CMD_REBOOT)
+
     async def notify(self, *a, **kw):
         return None
 
@@ -256,8 +259,9 @@ async def test_not_sent_when_this_host_fails():
     assert io.calls == []
 
 
-async def test_a_ups_not_feeding_this_host_still_waits_for_it():
-    # B's only host is down, but this_host (fed by A) has not been told yet: B waits.
+async def test_a_ups_not_feeding_this_host_does_not_wait_for_it_when_it_is_not_due():
+    # Only B fails and this_host is on A: this_host is not part of the outage, so B goes
+    # the no-this_host way and is powered off once its own host is down.
     io = RecIO()
     eng, events = _engine(
         [_h("pve01", ups_ids=["b"]), _h("self", ups_ids=["a"], this_host=True)],
@@ -266,12 +270,88 @@ async def test_a_ups_not_feeding_this_host_still_waits_for_it():
     _mains(eng, "a")
     _low(eng, "b")
     await eng._evaluate()
-    assert io.order == ["pve01"] and io.calls == []
+    assert io.order == ["pve01", "power_off:b"] and io.calls == [("b", "shutdown.return")]
     assert not [c for c, _, _ in events if c == 1022]
     _low(eng, "a")
     await eng._evaluate()
-    assert io.order[:2] == ["pve01", "self"]
+    assert io.order == ["pve01", "power_off:b", "self", "power_off:a"]
+
+
+async def test_every_ups_waits_while_this_host_is_due_but_not_yet_sent():
+    # this_host is due (A low) but its first attempt fails: B, whose host is down, waits
+    # for it rather than going first.
+    attempts = {"n": 0}
+
+    def host_ok(h):
+        if not h.this_host:
+            return True
+        attempts["n"] += 1
+        return attempts["n"] > 1
+
+    io = RecIO(host_ok=host_ok)
+    eng, events = _engine(
+        [_h("pve01", ups_ids=["b"]), _h("self", ups_ids=["a"], this_host=True)],
+        ups=("a", "b"), io=io,
+    )
+    _low(eng, "a")
+    _low(eng, "b")
+    await eng._evaluate()
+    assert io.calls == []
+    await eng._evaluate()  # the retry succeeds
     assert sorted(io.calls) == [("a", "shutdown.return"), ("b", "shutdown.return")]
+
+
+async def test_power_off_goes_out_before_the_this_host_event():
+    io = RecIO()
+    eng, events = _engine([_h("self", this_host=True)], io=io)
+
+    async def rec(subject, body, severity):
+        io.order.append(f"event:{getattr(subject, 'code', None)}")
+
+    eng._emit = rec
+    _low(eng, "a")
+    await eng._evaluate()
+    assert io.order.index("power_off:a") < io.order.index("event:2001")
+
+
+async def test_this_host_failing_for_good_is_said_once_and_nothing_is_sent():
+    io = RecIO(host_ok=lambda h: not h.this_host)
+    eng, events = _engine([_h("pve01"), _h("self", this_host=True)], io=io)
+    _low(eng, "a")
+    for _ in range(engine_mod.MAX_SHUTDOWN_ATTEMPTS + 2):
+        await eng._evaluate()
+    assert io.calls == []
+    said = [(s, b) for c, s, b in events if c == 1022]
+    assert len(said) == 1 and said[0][0] == db.WARNING and "this_host" in said[0][1]
+
+
+async def test_mains_back_before_the_decision_with_hosts_down_is_said_once():
+    # pve02 fails once, so A waits for its retry; mains returns in between.
+    io = RecIO(host_ok=lambda h: h.name != "pve02")
+    eng, events = _engine([_h("pve01"), _h("pve02")], io=io)
+    _low(eng, "a")
+    await eng._evaluate()
+    assert io.calls == []
+    _mains(eng, "a")
+    await eng._evaluate()
+    await eng._evaluate()
+    said = [(s, b) for c, s, b in events if c == 1022]
+    assert len(said) == 1 and said[0][0] == db.WARNING and "pve01" in said[0][1]
+    assert io.calls == []
+
+
+async def test_a_ups_feeding_no_host_is_a_config_hint_not_a_critical():
+    io = RecIO()
+    eng, events = _engine([_h("pve01", ups_ids=["a"])], ups=("a", "b"), io=io)
+    await eng._warn_about_idle_power_off()
+    await eng._warn_about_idle_power_off()
+    assert [(c, s) for c, s, _ in events if c == 1022] == [(1022, db.WARNING)]
+    events.clear()
+    _low(eng, "a")
+    _low(eng, "b")
+    await eng._evaluate()
+    assert io.calls == [("a", "shutdown.return")]
+    assert not [c for c, _, _ in events if c == 1022]
 
 
 async def test_without_this_host_sent_after_the_last_stage():
@@ -370,18 +450,53 @@ async def test_failure_is_critical():
     assert [(c, s) for c, s, _ in events if c == 1021] == [(1021, db.CRITICAL)]
 
 
-async def test_mains_back_before_the_cut_forces_a_power_cycle_without_this_host():
+def _clock(monkeypatch):
+    now = {"t": datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)}
+    monkeypatch.setattr(engine_mod, "_now", lambda: now["t"])
+
+    def tick(seconds):
+        now["t"] += timedelta(seconds=seconds)
+    return tick
+
+
+async def test_mains_back_before_the_cut_forces_a_power_cycle_once_mains_is_stable(
+    monkeypatch,
+):
+    tick = _clock(monkeypatch)
     io = RecIO()
-    eng, events = _engine([_h("pve01")], io=io)
+    eng, events = _engine([_h("pve01")], io=io)  # delay 180 s
     _low(eng, "a")
     await eng._evaluate()
     _mains(eng, "a")
+    for _ in range(3):  # three polls, but only 16 s: not stable yet
+        await eng._evaluate()
+        tick(8)
+    assert io.calls == [("a", "shutdown.return")]
+    tick(20)
     await eng._evaluate()
     assert io.calls == [("a", "shutdown.return"), ("a", "shutdown.reboot")]
     assert "shutdown.stop" not in [c for _, c in io.calls]
     assert any(c == 1024 for c, _, _ in events)
+    tick(8)
     await eng._evaluate()
     assert len(io.calls) == 2  # once
+
+
+async def test_a_mains_flicker_never_power_cycles(monkeypatch):
+    # mains -> battery -> mains within a few polls: the count starts again each time, and
+    # by the time mains has held long enough the cut is too close, so nothing is sent.
+    tick = _clock(monkeypatch)
+    io = RecIO()
+    eng, _ = _engine([_h("pve01")], io=io)
+    eng.cfg.ups[0].power_off.delay_s = 60
+    _low(eng, "a")
+    await eng._evaluate()
+    for state in (_mains, _low, _mains, _low, _mains, _mains, _mains, _mains, _mains):
+        tick(8)
+        state(eng, "a")
+        await eng._evaluate()
+    assert io.calls == [("a", "shutdown.return")]
+    assert eng.power_off_state["a"]["cycled"]
 
 
 async def test_no_power_cycle_after_the_cut_or_with_this_host():
@@ -410,3 +525,4 @@ async def test_rearm_clears_the_once_per_outage_latch():
     assert "a" in eng.power_off_state
     eng.reset()
     assert eng.power_off_state == {}
+

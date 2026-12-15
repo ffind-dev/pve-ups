@@ -34,7 +34,6 @@ from typing import NamedTuple, Optional
 from . import __version__, cluster, db, decide, history, localtime, notify, sources, targets, trace
 from .events import EV, EventSubject, code_of, params_of
 from .config import AppConfig, HostConfig, PveHostConfig, Thresholds, UpsBase
-from .nut import CMD_REBOOT
 from .sources import poll
 from .ups import UpsState
 
@@ -71,6 +70,13 @@ STATE_RESTORE_MAX_AGE_H = 24  # discard persisted timers older than this
 # second attempt at all. That one extra stage is the only retry cost shutdown_budget_s()
 # accounts for; see its docstring for why the rest are deliberately left out.
 MAX_SHUTDOWN_ATTEMPTS = 3
+
+# UPS power-off (#45): when mains returns before the cut, shutdown.reboot replaces it only
+# once mains has held for this many polls and seconds, and only with this much time left
+# before the cut (see _maybe_power_cycle).
+MAINS_STABLE_POLLS = 3
+MAINS_STABLE_S = 30.0
+POWER_CYCLE_MIN_LEFT_S = 15.0
 
 
 # The simulation (#58) runs a second, sandboxed Engine in the same process. It gets its
@@ -444,6 +450,9 @@ class EngineIO:
     async def power_off(self, ups, command: str):
         return await sources.power_off(ups, command)
 
+    async def power_cycle(self, ups):
+        return await sources.power_cycle(ups)
+
 class Engine:
     def __init__(self, cfg: AppConfig, io: Optional[EngineIO] = None, sandbox: bool = False):
         self.cfg = cfg
@@ -508,6 +517,8 @@ class Engine:
         # UPS power-off (#45), per UPS id, per episode: present once decided (sent, failed
         # or withheld), which is what makes it at most once per UPS and outage.
         self.power_off_state: dict[str, dict] = {}
+        # Opted-in UPS ids that triggered this episode, for _power_off_mains_back.
+        self._power_off_armed: set[str] = set()
 
         # Cluster awareness, all runtime-only (nothing here belongs in the config):
         # last inspection per cluster name, the "prepared this episode" latch, the
@@ -575,6 +586,7 @@ class Engine:
         # same iteration — the operator would read the identical warning twice.
         self._dup_url_warned: set[str] = set()
         self._stale_feed_warned: set[str] = set()
+        self._idle_power_off_warned: set[str] = set()
         self._incomplete_warned: set[str] = set()
         self._value_corrections_warned: set[str] = set()
         self._reserve_warned: set[str] = set()
@@ -828,6 +840,7 @@ class Engine:
         # A changed host list is a new question: say it again for whatever is wrong now.
         self._dup_url_warned = set()
         self._stale_feed_warned = set()
+        self._idle_power_off_warned = set()
         self._incomplete_warned = set()
         self._value_corrections_warned = set()
         self._reserve_warned = set()
@@ -873,6 +886,7 @@ class Engine:
         self._partial_announced = set()
         self._mains_ok_since = None
         self.power_off_state = {}
+        self._power_off_armed = set()
 
     def _clear_host_shutdown_state(self, key: str) -> None:
         """Drop one host's per-episode shutdown keys, keeping everything else.
@@ -975,8 +989,10 @@ class Engine:
             if rt is not None:
                 await self._evaluate_ups(u, rt)
 
-        # Mains back before a UPS cut its output: force a power cycle (#45).
+        # UPS power-off (#45): mains back before a UPS cut its output (power cycle), or
+        # before its power-off was decided at all (said once).
         await self._maybe_power_cycle()
+        await self._power_off_mains_back()
 
         # Phase A2: release last episode's latches once mains have proven to be back.
         # Before phase B, so the very same iteration can act on a fresh outage.
@@ -1374,6 +1390,7 @@ class Engine:
             self.cluster_episode_mode = {}
             self._partial_announced = set()
             self.power_off_state = {}
+            self._power_off_armed = set()
 
     def _cluster_episode_live(self, host: HostConfig) -> bool:
         """Whether the shutdown episode of this host's cluster is still running.
@@ -2116,6 +2133,7 @@ class Engine:
         await self._warn_about_duplicate_api_urls()
         await self._warn_about_stale_feeds()
         await self._warn_about_incomplete_entries()
+        await self._warn_about_idle_power_off()
         await self._warn_about_corrected_values()
         await self._warn_about_battery_reserve()
         if not hosts:
@@ -2351,6 +2369,27 @@ class Engine:
                 db.CRITICAL,
             )
 
+    async def _warn_about_idle_power_off(self) -> None:
+        """A UPS with the power-off on that feeds no enabled host (#45): a config hint.
+
+        The engine never powers such a UPS off (nothing says its hosts are down), so this
+        is said once per UPS and config rather than as a CRITICAL in every outage.
+        """
+        for u in self.cfg.ups:
+            if (not getattr(getattr(u, "power_off", None), "enabled", False)
+                    or self._fed_hosts(u) or u.id in self._idle_power_off_warned):
+                continue
+            self._idle_power_off_warned.add(u.id)
+            await self._hint(
+                EV.UPS_POWER_OFF_WITHHELD(
+                    f"UPS {u.label}: power-off is on, but it feeds no host", ups=u.id
+                ),
+                "No enabled host is assigned to this UPS, so its output is never powered "
+                "off. Assign the hosts it feeds under Settings -> Hosts, or switch the "
+                "power-off off.",
+                db.WARNING,
+            )
+
     async def _warn_about_incomplete_entries(self) -> None:
         """Name entries that are stored but cannot do their job (see incomplete_entries()).
 
@@ -2531,6 +2570,7 @@ class Engine:
         await self._warn_about_duplicate_api_urls()
         await self._warn_about_stale_feeds()
         await self._warn_about_incomplete_entries()
+        await self._warn_about_idle_power_off()
         await self._warn_about_corrected_values()
         await self._warn_about_battery_reserve()
         # Cluster health rides along with the credential check: same schedule, and it is
@@ -4188,6 +4228,10 @@ class Engine:
                 "order": host.order,
             }
         )
+        if ok and host.this_host:
+            # The UPS power-off goes before this event's notifications, which can take
+            # seconds while the host is already stopping its guests (#45).
+            await self._maybe_power_off()
         if ok:
             subject = EV.HOST_SHUTDOWN_SENT(
                 f"Host {host.name}: shutdown sent", host=host.key,
@@ -4224,36 +4268,70 @@ class Engine:
             return True
         return bool(self.cfg.dry_run and self.host_fired.get(host.key))
 
+    def _power_off_candidates(self) -> list[UpsBase]:
+        """Opted-in UPS devices with no power-off decision yet this outage."""
+        return [
+            u for u in self.cfg.ups
+            if getattr(getattr(u, "power_off", None), "enabled", False)
+            and u.id not in self.power_off_state
+        ]
+
+    def _fed_hosts(self, u: UpsBase) -> list[HostConfig]:
+        return [h for h in self.cfg.hosts if h.enabled and u.id in self.cfg.feed_ids_for(h)]
+
+    def _this_host_phase(self) -> str:
+        """Where ``this_host`` stands this episode, for the power-off (#45).
+
+        "going": it accepted its shutdown. "failed": it was given up on, still running.
+        "waiting": it is due, or fired but not yet sent (a retry may still come).
+        "none": no ``this_host``, or it is not part of this outage.
+        """
+        hosts = [h for h in self.cfg.hosts if h.enabled and h.this_host]
+        if any(self._host_down(h) for h in hosts):
+            return "going"
+        for h in hosts:
+            failed = self.host_states.get(h.key, {}).get("shutdown_state") == "failed"
+            if failed and self.host_fired.get(h.key):
+                return "failed"  # attempts used up: _fire_host latched it as done
+            if (failed or self.host_fired.get(h.key) or self._host_trigger_reason(h)
+                    or h.key in self.cluster_unit_hosts):
+                return "waiting"
+        return "none"
+
     async def _maybe_power_off(self) -> None:
         """Power off each opted-in UPS once every enabled host it feeds is down (#45).
 
-        Runs right after the last stage of a sweep. With a ``this_host``, every UPS waits
-        until that host accepted its shutdown, never before; then each is decided at once,
-        since there is no later poll. Without one, a UPS whose hosts are still being shut
-        down (or retried) waits for a later poll. Anything short of "every host it feeds is down" is a CRITICAL event and no
-        command, because cutting the output would take a running host with it.
+        Runs right after ``this_host`` accepted its shutdown (from _fire_host, before that
+        event's notifications go out), and after the last stage of every sweep. While
+        ``this_host`` is due or fired but not yet sent, every UPS waits for it; once it
+        accepted, each is decided at once, since there is no later poll. Without a
+        ``this_host`` in this outage, a UPS whose hosts are still being shut down (or
+        retried) waits for a later poll. Anything short of "every host it feeds is down"
+        is a CRITICAL event and no command, because cutting the output would take a
+        running host with it.
         """
-        this_hosts = [h for h in self.cfg.hosts if h.enabled and h.this_host]
-        appliance_going = any(self._host_down(h) for h in this_hosts)
-        if this_hosts and not appliance_going:
-            # With a this_host, no UPS goes before it accepted its shutdown, not even one
-            # that does not feed it (#45 point 2).
+        phase = self._this_host_phase()
+        if phase == "waiting":
             return
         due = []
-        for u in self.cfg.ups:
-            po = getattr(u, "power_off", None)
+        for u in self._power_off_candidates():
             rt = self.ups_rt.get(u.id)
-            if (po is None or not po.enabled or u.id in self.power_off_state
-                    or rt is None or not rt.triggered):
+            fed = self._fed_hosts(u)
+            if rt is None or not rt.triggered or not fed:
+                continue  # feeding nothing is a config hint (_warn_about_idle_power_off)
+            if phase == "failed":
+                due.append(self._power_off_undecided(
+                    u, "this_host could not be shut down (every attempt failed), and the "
+                       "power-off only goes out after it accepted its shutdown"
+                ))
                 continue
-            fed = [h for h in self.cfg.hosts if h.enabled and u.id in self.cfg.feed_ids_for(h)]
             up = [h for h in fed if not self._host_down(h)]
             pending = [
                 h for h in up
                 if not self.host_fired.get(h.key)
                 and (self._host_trigger_reason(h) or h.key in self.cluster_unit_hosts)
             ]
-            if pending and not appliance_going:
+            if pending and phase != "going":
                 continue
             due.append(self._power_off_ups(u, fed, up))
         # Concurrently: after this_host accepted, the appliance has seconds left, not a
@@ -4262,22 +4340,28 @@ class Engine:
             if isinstance(outcome, BaseException):
                 log.error("UPS power-off raised: %s", outcome)
 
+    async def _power_off_undecided(self, u: UpsBase, why: str) -> None:
+        """An outage that ends without a power-off decision: said once, nothing sent."""
+        self.power_off_state[u.id] = {"sent": False, "feeds_this_host": False}
+        await self._emit(
+            EV.UPS_POWER_OFF_WITHHELD(f"UPS {u.label}: power-off not sent", ups=u.id),
+            f"{u.power_off.command} was NOT sent: {why}. The UPS keeps its output on; "  # type: ignore[attr-defined]
+            f"hosts that are already off stay off until someone powers them on.",
+            db.WARNING,
+        )
+
     async def _power_off_ups(self, u: UpsBase, fed: list[HostConfig],
                              up: list[HostConfig]) -> None:
         po = u.power_off  # type: ignore[attr-defined]
         rec: dict = {"sent": False, "feeds_this_host": any(h.this_host for h in fed)}
         self.power_off_state[u.id] = rec  # decided: never again this outage
-        if up or not fed:
+        if up:
             await self._emit(
                 EV.UPS_POWER_OFF_WITHHELD(f"UPS {u.label}: power-off withheld", ups=u.id),
-                (
-                    f"Not every host this UPS feeds is shut down (still running: "
-                    f"{', '.join(h.name for h in up)}), so {po.command} was NOT sent: "
-                    f"cutting the output would take them down hard. The UPS keeps its "
-                    f"output on until the battery runs out."
-                    if up else
-                    f"This UPS feeds no enabled host, so {po.command} was NOT sent."
-                ),
+                f"Not every host this UPS feeds is shut down (still running: "
+                f"{', '.join(h.name for h in up)}), so {po.command} was NOT sent: "
+                f"cutting the output would take them down hard. The UPS keeps its "
+                f"output on until the battery runs out.",
                 db.CRITICAL,
             )
             return
@@ -4307,6 +4391,28 @@ class Engine:
                 db.CRITICAL,
             )
 
+    async def _power_off_mains_back(self) -> None:
+        """Mains back on a UPS before its power-off was decided, hosts already down (#45).
+
+        Nothing is sent then (the outage is over), but the hosts it already took down stay
+        off with the output on, so it is said once. Runs every poll, after phase A.
+        """
+        for u in self._power_off_candidates():
+            rt = self.ups_rt.get(u.id)
+            if rt is None:
+                continue
+            if rt.triggered:
+                self._power_off_armed.add(u.id)
+                continue
+            if u.id not in self._power_off_armed or not self._ups_mains_ok(rt):
+                continue
+            down = [h.name for h in self._fed_hosts(u) if self._host_down(h)]
+            if down:
+                await self._power_off_undecided(
+                    u, f"mains returned before it was decided, while {', '.join(down)} "
+                       f"had already been shut down"
+                )
+
     async def _maybe_power_cycle(self) -> None:
         """Mains back before the UPS cut its output: force a power cycle instead (#45).
 
@@ -4316,34 +4422,50 @@ class Engine:
         the UPS's start delay, whatever mains does. Only possible while this appliance is
         still running — a UPS that feeds the ``this_host`` took the appliance down too, and
         then the UPS's own behaviour decides.
+
+        Only once mains is stable (MAINS_STABLE_POLLS polls in a row and MAINS_STABLE_S):
+        a flicker followed by another drop would bring the output back on battery, and the
+        hosts would boot into the outage with nothing left to shut them down. And only with
+        POWER_CYCLE_MIN_LEFT_S still to go before the cut; later, shutdown.return brings
+        the output back with mains anyway.
         """
         for u in self.cfg.ups:
             rec = self.power_off_state.get(u.id)
             rt = self.ups_rt.get(u.id)
             if (not rec or not rec["sent"] or rec["feeds_this_host"] or rec.get("cycled")
-                    or rt is None or not rt.state.reachable
-                    or rt.state.power_source != "mains"):
+                    or rt is None):
+                continue
+            left = rec["delay_s"] - (_now() - rec["at"]).total_seconds()
+            if left <= POWER_CYCLE_MIN_LEFT_S:
+                rec["cycled"] = True  # too late to replace the cut: leave it to the UPS
+                continue
+            if not (rt.state.reachable and rt.state.power_source == "mains"):
+                rec.pop("mains_since", None)
+                rec["mains_polls"] = 0
+                continue
+            rec["mains_polls"] = rec.get("mains_polls", 0) + 1
+            since = rec.setdefault("mains_since", _now())
+            if (rec["mains_polls"] < MAINS_STABLE_POLLS
+                    or (_now() - since).total_seconds() < MAINS_STABLE_S):
                 continue
             rec["cycled"] = True
-            left = rec["delay_s"] - (_now() - rec["at"]).total_seconds()
-            if left <= 0:
-                continue  # already cut; shutdown.return brings the output back with mains
-            res = await self.io.power_off(u, CMD_REBOOT)
+            res = await self.io.power_cycle(u)
             if res.ok:
                 await self._emit(
                     EV.UPS_POWER_CYCLE_SENT(f"UPS {u.label}: power cycle sent", ups=u.id),
-                    f"Mains returned about {int(left)} s before the cut, so {CMD_REBOOT} "
-                    f"replaces it: the output goes off and comes back on by itself, and "
-                    f"the hosts boot if their BIOS powers on with AC. {res.message}",
+                    f"Mains has been back for {int(MAINS_STABLE_S)} s, about {int(left)} s "
+                    f"before the cut, so {sources.CMD_REBOOT} replaces it: the output goes "
+                    f"off and comes back on by itself, and the hosts boot if their BIOS "
+                    f"powers on with AC. {res.message}",
                     db.WARNING,
                 )
             else:
                 await self._emit(
                     EV.UPS_POWER_CYCLE_FAILED(f"UPS {u.label}: no power cycle", ups=u.id),
-                    f"Mains returned about {int(left)} s before the cut, but {CMD_REBOOT} "
-                    f"could not be sent: {res.message} Depending on the UPS, its output "
-                    f"may stay off after the cut — check it, and power the hosts on by "
-                    f"hand if needed.",
+                    f"Mains returned about {int(left)} s before the cut, but "
+                    f"{sources.CMD_REBOOT} could not be sent: {res.message} Depending on "
+                    f"the UPS, its output may stay off after the cut — check it, and power "
+                    f"the hosts on by hand if needed.",
                     db.CRITICAL,
                 )
 

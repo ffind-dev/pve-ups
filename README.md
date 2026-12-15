@@ -402,18 +402,25 @@ Off by default, per UPS, in the NUT part of the UPS form. When on, PVE-UPS tells
 switch its output off once the hosts it feeds are down, so the UPS can power them on again
 when mains returns (with the BIOS set to power on after AC loss).
 
-- **When:** right after the `this_host` shutdown was accepted, never before; without a
-  `this_host`, after the last stage. Only when every enabled host that UPS feeds (empty
+- **When:** while `this_host` is part of the outage, every UPS waits for it and goes right
+  after its shutdown was accepted (before that event's notifications), never before;
+  otherwise after the last stage. Only when every enabled host that UPS feeds (empty
   `ups_ids` = every UPS) accepted its shutdown — otherwise nothing is sent and a critical
-  event says why. At most once per UPS and outage; bounded to a few seconds.
+  event says why. If the outage ends without a decision (`this_host` could not be shut
+  down, or mains returned while some hosts were already off), an event says so. At most
+  once per UPS and outage; bounded to a few seconds. A UPS that feeds no enabled host is
+  never powered off; the self-test points that out.
 - **What:** `shutdown.return` (off after the delay, back on with mains). The delay is an
   explicit setting: PVE-UPS sets `ups.delay.shutdown`, reads it back, and sends nothing if
   the driver keeps a shorter value. The result is verified with upsd's command tracking
   where available, otherwise with `ups.timer.shutdown`. `load.off*` and `shutdown.stayoff`
   are never sent: they leave the output off. `driver.killpower` is not offered either:
   usbhid-ups may fall back to `load.off.delay` with its own short delay.
-- **Mains back before the cut:** if PVE-UPS is still running (no `this_host` configured),
-  it sends `shutdown.reboot` so the output comes back whatever mains does. It never
+- **Mains back before the cut:** if PVE-UPS is still running (the UPS does not feed
+  `this_host`), it sends `shutdown.reboot` so the output comes back whatever mains does —
+  but only once mains has held for 30 s (and at least 3 polls), and only with at least
+  15 s left before the cut. Otherwise it leaves the cut alone: `shutdown.return` brings
+  the output back with mains. It never
   cancels the cut with `shutdown.stop`: the hosts are already off and would stay off.
   **With `this_host`, PVE-UPS is gone by then, so the UPS's own behaviour decides** — some
   units cut the output and come back on mains by themselves, others stay off.

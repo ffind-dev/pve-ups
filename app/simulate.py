@@ -114,6 +114,9 @@ class SandboxIO(engine_mod.EngineIO):
         # The engine logs "would send" in a sandbox and never gets here; kept total anyway.
         return nut.PowerOffResult(False, "not available in a simulation")
 
+    async def power_cycle(self, ups):
+        return nut.PowerOffResult(False, "not available in a simulation")
+
 
 class SimSession:
     """One interactive simulation: a sandboxed engine, its clock and its UPS scenario."""
