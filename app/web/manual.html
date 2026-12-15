@@ -238,6 +238,9 @@
           language.</li>
           <li><b>Fail-safe:</b> losing contact with the UPS raises an alarm by default, it
           never shuts anything down.</li>
+          <li>Optional <b>UPS power-off</b> over NUT: once the hosts are down, the UPS cuts
+          its output and powers them on again when mains returns
+          (<a href="#nut-poweroff">section 5</a>).</li>
           <li><b>Dry-run mode</b> for a risk-free commissioning.</li>
           <li>Read-only <b>REST/JSON status</b> for monitoring (<code>/api/status</code>,
           <code>/api/health</code>).</li>
@@ -527,9 +530,10 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
         Synology: control panel, hardware &amp; power); the exact wording differs between
         QTS and DSM versions.</p>
         <div class="callout info">
-          <span>PVE-UPS is a strictly <b>read-only</b> NUT client: it only ever asks for the
-          variable list, never sends a command, and never runs <code>upsmon</code>. NUT acts
-          as the device driver; the thresholds, the host policy and the shutdown decision
+          <span>PVE-UPS is a <b>read-only</b> NUT client: it asks for the variable list and
+          never runs <code>upsmon</code>. The one exception is the optional
+          <a href="#nut-poweroff">UPS power-off</a>: switched on, it sends exactly the
+          commands described there, at the end of a shutdown. NUT acts as the device driver; the thresholds, the host policy and the shutdown decision
           stay in this appliance. There is nothing to configure on the protected hosts.</span>
         </div>
         <div class="callout warn">
@@ -538,6 +542,57 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           marked <b>“This host”</b> or has the highest shutdown order — otherwise the data
           source disappears mid-outage. The on-battery countdown does keep running in that
           case (see section 7), but a still-reachable source is better.</span>
+        </div>
+
+        <h3 id="nut-poweroff">Powering off the UPS output (NUT, optional)</h3>
+        <p>If mains returns before the battery is empty, the hosts stay off: the UPS never
+        cut its output, so their firmware setting “power on after AC loss” never sees power
+        come back. With <b>“Power off the UPS output”</b> in the NUT part of a UPS card (off
+        by default), PVE-UPS tells the UPS to switch its output off once the hosts it feeds
+        are down. The output comes back with mains, and the hosts start again.</p>
+        <ul>
+          <li><b>When:</b> only once every enabled host this UPS feeds has accepted its
+          shutdown: right after “This host”, or after the last stage if the appliance runs
+          elsewhere. A host that runs on another UPS by design (AND logic, its other feed
+          still on mains) means “not yet”: the UPS waits until that host is down as well. A
+          host that could not be shut down means no command and a critical event
+          (<a href="#ev-1022">1022</a>). At most once per UPS and outage.</li>
+          <li><b>What:</b> <code>shutdown.return</code>, which switches the output off after
+          the delay and on again with mains. The <b>delay</b> (default 180&nbsp;s, at least
+          60&nbsp;s) has to cover the slowest host this UPS feeds, its guests' shutdown
+          timeouts included. PVE-UPS sets <code>ups.delay.shutdown</code>, reads it back,
+          and sends nothing if the driver keeps a shorter value.</li>
+          <li><b>Mains back before the cut:</b> if the appliance is still running (it does
+          not sit on this UPS), it sends <code>shutdown.reboot</code> once mains has held
+          for 30&nbsp;s, so the output goes off and comes back on by itself
+          (<a href="#ev-1024">1024</a>). If mains drops again before that cut,
+          <code>shutdown.return</code> goes out once more. If the appliance runs on “This
+          host”, it is gone by then and the UPS's own behaviour decides: some units come
+          back on mains by themselves, others stay off.</li>
+          <li><b>Dry-run and the simulations</b> never send anything; they log what would
+          have been sent (<a href="#ev-1023">1023</a>).</li>
+          <li><b>Check and test:</b> “Check UPS commands” lists what the UPS offers
+          (<code>LIST CMD</code>). Where it also offers <code>shutdown.stop</code> and the
+          driver publishes <code>ups.timer.shutdown</code>, “Test power-off” starts a
+          300&nbsp;s countdown, checks that it runs and cancels it again. Not available
+          during an outage.</li>
+        </ul>
+        <p>Give PVE-UPS a dedicated upsd user with exactly these rights in
+        <code>upsd.users</code>, not <code>instcmds = all</code>:</p>
+<pre><code>[pveups]
+    password = change-me
+    instcmds = shutdown.return
+    instcmds = shutdown.reboot
+    instcmds = shutdown.stop
+    # only if ups.delay.shutdown is not already set in ups.conf:
+    actions = SET</code></pre>
+        <p><code>shutdown.reboot</code> covers mains returning before the cut, and
+        <code>shutdown.stop</code> is only needed for the test. A UPS with the power-off
+        switched on that feeds no host is never powered off; the self-test points that out
+        (<a href="#ev-4010">4010</a>).</p>
+        <div class="callout warn">
+          <span>The hosts need their BIOS/firmware set to <b>power on after AC loss</b>.
+          Otherwise they stay off even when the output comes back.</span>
         </div>
 
         <h3>Power in watts</h3>
@@ -1237,6 +1292,10 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
             <tr><td>NUT server answers with stale data</td><td>counts as unreachable (alarm), never as “on mains”</td></tr>
             <tr><td>UPS answers but reports no usable power source</td><td>counts as unreachable (alarm), never as “on mains”</td></tr>
             <tr><td>Dry-run active</td><td>trigger is detected + logged, nothing is shut down</td></tr>
+            <tr><td>UPS power-off on (NUT), every host it feeds is down</td><td>the UPS cuts
+            its output after the delay and powers the hosts on again with mains</td></tr>
+            <tr><td>Mains returns before that cut</td><td>appliance still running: power
+            cycle once mains has held for 30&nbsp;s; otherwise the UPS decides</td></tr>
             <tr><td>Mains returns</td><td>state is reset; a shutdown already sent is
             released after “Re-arm after mains back”</td></tr>
           </tbody>

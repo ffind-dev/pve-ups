@@ -37,8 +37,9 @@ rather than replacing it:
   the standard falls short (APC PowerNet, CyberPower), or any existing NUT server as a
   client (read-only unless the optional UPS power-off is switched on).
 - **NUT stays a driver, never the brain** — PVE-UPS reads variables from `upsd` (and, only
-  if you switch on the optional UPS power-off, sends that one command). No `upsmon`, no `upssched`, no shutdown scripts: the thresholds, the host policy and the
-  decision stay in the appliance, where you can see them.
+  if you switch on the optional UPS power-off, sends that one command). No `upsmon`, no
+  `upssched`, no shutdown scripts: the thresholds, the host policy and the decision stay
+  in the appliance, where you can see them.
 
 ## Screenshots
 

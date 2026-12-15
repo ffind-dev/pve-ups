@@ -39,10 +39,11 @@ NUT als *Treiber*, statt es zu ersetzen:
 - **Herstellerneutral, aber nicht blauäugig** — die Standard-RFC-1628-UPS-MIB per
   SNMP v1/v2c/v3 (reine Python-Implementierung, kein net-snmp), mit automatischem Wechsel
   auf eine Hersteller-MIB, wo der Standard nicht reicht (APC PowerNet, CyberPower) — oder
-  jeder
-  vorhandene NUT-Server als nur-lesender Client.
-- **NUT bleibt Treiber, nie das Gehirn** — PVE-UPS liest von `upsd` ausschließlich
-  Variablen. Kein `upsmon`, kein `upssched`, keine Shutdown-Skripte: Schwellen,
+  jeder vorhandene NUT-Server als Client (nur lesend, solange das optionale Abschalten
+  der USV nicht eingeschaltet ist).
+- **NUT bleibt Treiber, nie das Gehirn** — PVE-UPS liest Variablen von `upsd` (und
+  sendet nur, wenn man das optionale Abschalten der USV einschaltet, diesen einen
+  Befehl). Kein `upsmon`, kein `upssched`, keine Shutdown-Skripte: Schwellen,
   Host-Logik und Entscheidung bleiben in der Appliance, wo man sie sieht.
 
 ## Screenshots
@@ -294,7 +295,7 @@ unterscheiden sich von Proxmox VE und erklären die Befehle oben:
     RMCARD-Familie), Wert für Wert gelesen für Karten, die keine Anfrage nach mehreren Werten
     auf einmal beantworten. Wird je USV automatisch erkannt und lässt sich von Hand
     festlegen.
-  - **NUT-Server** (TCP 3493) als nur-lesender Client — für USVs ohne Netzwerkkarte.
+  - **NUT-Server** (TCP 3493) als Client — für USVs ohne Netzwerkkarte.
     Funktioniert mit dem eingebauten USV-Server einer Synology/QNAP/TrueNAS, einem
     Raspberry Pi, OPNsense oder einem NUT auf einem Proxmox-Host. QNAP und Synology geben
     ihre Werte fest vor (QNAP: USV-Name `qnapups`, Benutzer `admin`, Kennwort `123456`;
@@ -424,6 +425,67 @@ unterscheiden sich von Proxmox VE und erklären die Befehle oben:
   die übrigen und den Akku-Countdown damit nicht aufhalten.
 - Die App läuft **unprivilegiert**; ein schmaler privilegierter Begleiter wendet Updates
   und NTP-/Zeitzonen-Änderungen an. Secrets verlassen die Appliance nie über die API.
+
+## USV-Ausgang abschalten (NUT, optional)
+
+Standardmäßig aus, je USV, im NUT-Teil des USV-Formulars. Eingeschaltet weist PVE-UPS die
+USV an, ihren Ausgang abzuschalten, sobald die von ihr versorgten Hosts aus sind — damit
+die USV sie wieder einschalten kann, wenn das Netz zurückkommt (im BIOS auf „Einschalten
+nach Stromausfall“ gestellt).
+
+- **Wann:** Ist `this_host` Teil des Ausfalls, wartet jede USV auf ihn und schaltet direkt
+  nach dessen angenommenem Shutdown (noch vor den Benachrichtigungen dieses Events), nie
+  davor; sonst nach der letzten Stufe. Nur wenn jeder aktive Host dieser USV (leeres
+  `ups_ids` = jede USV) seinen Shutdown angenommen hat. Ein versorgter Host, der an einer
+  anderen Einspeisung läuft (`ups_policy: all`, nicht fällig), heißt „noch nicht“: Die
+  USV wartet und schaltet, sobald auch er aus ist. Ein versorgter Host, der noch
+  heruntergefahren oder erneut versucht wird, lässt sie ebenfalls warten; einer, der
+  aufgegeben wurde (alle Versuche gescheitert) und noch läuft, bedeutet: Es wird nichts
+  gesendet, und ein kritisches Event sagt warum; einer, der noch an einer anderen
+  Einspeisung läuft, wenn `this_host` geht, bekommt eine Warnung. Endet der Ausfall ohne
+  Entscheidung (`this_host`, den sie versorgt, ließ sich nicht herunterfahren, oder das
+  Netz kam zurück, als einige Hosts schon aus waren), sagt ein Event das. Eine USV, die
+  einen gescheiterten `this_host` nicht versorgt, verhält sich wie ohne ihn. Höchstens
+  einmal je USV und Ausfall; auf wenige Sekunden begrenzt. Eine USV, die keinen aktiven
+  Host versorgt, wird nie abgeschaltet; der Selbsttest weist darauf hin.
+- **Was:** `shutdown.return` (aus nach der Verzögerung, wieder an mit dem Netz). Die
+  Verzögerung ist eine ausdrückliche Einstellung: PVE-UPS setzt `ups.delay.shutdown`,
+  liest den Wert zurück und sendet nichts, wenn der Treiber einen kürzeren behält. Das
+  Ergebnis wird über das Command-Tracking von upsd geprüft, wo vorhanden, sonst über
+  `ups.timer.shutdown`. `load.off*` und `shutdown.stayoff` werden nie gesendet: Sie lassen
+  den Ausgang aus. Auch `driver.killpower` wird nicht angeboten: usbhid-ups fällt dabei
+  unter Umständen auf `load.off.delay` mit eigener, kurzer Verzögerung zurück.
+- **Netz zurück vor dem Abschalten:** Läuft PVE-UPS noch (die USV versorgt `this_host`
+  nicht), sendet es `shutdown.reboot`, damit der Ausgang zurückkommt, egal was das Netz
+  tut — aber erst, wenn das Netz 30 s (und mindestens 3 Abfragen) stabil war, und nur mit
+  mindestens 15 s Rest bis zum Abschalten. Sonst lässt es das Abschalten in Ruhe:
+  `shutdown.return` bringt den Ausgang mit dem Netz ohnehin zurück. Es bricht das
+  Abschalten nie mit `shutdown.stop` ab: Die Hosts sind schon aus und blieben es. Fällt
+  das Netz vor dem Abschalten des Zyklus erneut aus, sendet es noch einmal
+  `shutdown.return`, damit der Ausgang nicht auf Akku zurückkommt.
+  **Mit `this_host` ist PVE-UPS dann schon weg, also entscheidet das Verhalten der USV** —
+  manche Geräte schalten ab und kommen mit dem Netz von selbst zurück, andere bleiben aus.
+- **Dry-Run, „Shutdown simulieren“ und die Ausfall-Simulation senden nie etwas**; sie
+  protokollieren „würde senden …“.
+- **Test-Button:** „USV-Befehle prüfen“ zeigt `LIST CMD`. Der Test wird nur angeboten, wenn
+  die USV `shutdown.return` und `shutdown.stop` listet und der Treiber
+  `ups.timer.shutdown` veröffentlicht: Er startet einen Countdown von 300 s, prüft, dass er
+  läuft, und stoppt ihn wieder (mit Wiederholung), nach einer Bestätigung, und protokolliert
+  das Ergebnis. Während eines Ausfalls nicht verfügbar.
+- **upsd-Benutzer:** einen eigenen mit nur den nötigen Befehlen, nicht `all`:
+
+  ```
+  [pveups]
+      password = change-me
+      instcmds = shutdown.return
+      instcmds = shutdown.reboot
+      instcmds = shutdown.stop
+      # nur falls ups.delay.shutdown nicht schon in ups.conf gesetzt ist:
+      actions = SET
+  ```
+
+  `shutdown.return` schaltet ab, `shutdown.reboot` deckt das Netz ab, das vor dem
+  Abschalten zurückkommt, und `shutdown.stop` braucht nur der Test.
 
 ## Standard-Auslöser
 

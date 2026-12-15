@@ -239,6 +239,9 @@
           Browsersprache.</li>
           <li><b>Fail-safe:</b> ein Kontaktverlust zur USV löst standardmäßig nur Alarm aus,
           keinen Shutdown.</li>
+          <li>Optionales <b>Abschalten des USV-Ausgangs</b> über NUT: Sind die Hosts aus,
+          schaltet die USV ihren Ausgang ab und die Hosts wieder ein, wenn das Netz
+          zurückkommt (<a href="#nut-poweroff">Abschnitt 5</a>).</li>
           <li><b>Dry-Run-Modus</b> für eine gefahrlose Inbetriebnahme.</li>
           <li>Lesender <b>REST/JSON-Status</b> für Monitoring (<code>/api/status</code>,
           <code>/api/health</code>).</li>
@@ -538,9 +541,11 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
         externes Gerät; Synology: Systemsteuerung, Hardware &amp; Energie); die genaue
         Bezeichnung unterscheidet sich je nach QTS- bzw. DSM-Version.</p>
         <div class="callout info">
-          <span>PVE-UPS ist ein strikt <b>nur lesender</b> NUT-Client: Es fragt ausschließlich
-          die Variablenliste ab, sendet nie einen Befehl und betreibt kein
-          <code>upsmon</code>. NUT dient als Gerätetreiber; Schwellwerte, Host-Logik und die
+          <span>PVE-UPS ist ein <b>nur lesender</b> NUT-Client: Es fragt die Variablenliste
+          ab und betreibt kein <code>upsmon</code>. Einzige Ausnahme ist das optionale
+          <a href="#nut-poweroff">Abschalten des USV-Ausgangs</a>: Ist es eingeschaltet,
+          sendet PVE-UPS am Ende eines Shutdowns genau die dort beschriebenen Befehle. NUT
+          dient als Gerätetreiber; Schwellwerte, Host-Logik und die
           Shutdown-Entscheidung bleiben in dieser Appliance. Auf den geschützten Hosts ist
           nichts einzurichten.</span>
         </div>
@@ -551,6 +556,60 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           Shutdown-Reihenfolge haben — sonst verschwindet die Datenquelle mitten im Ausfall.
           Der Akkubetrieb-Countdown läuft in dem Fall zwar weiter (siehe Abschnitt 7), eine
           weiterhin erreichbare Quelle ist aber besser.</span>
+        </div>
+
+        <h3 id="nut-poweroff">USV-Ausgang abschalten (NUT, optional)</h3>
+        <p>Kommt das Netz zurück, bevor der Akku leer ist, bleiben die Hosts aus: Die USV hat
+        ihren Ausgang nie abgeschaltet, also sieht die Firmware-Einstellung „nach
+        Stromausfall einschalten“ nie, dass der Strom wiederkommt. Mit <b>„USV-Ausgang
+        abschalten“</b> im NUT-Teil einer USV-Karte (standardmäßig aus) weist PVE-UPS die USV
+        an, ihren Ausgang abzuschalten, sobald die von ihr versorgten Hosts aus sind. Mit dem
+        Netz kommt der Ausgang zurück, und die Hosts starten wieder.</p>
+        <ul>
+          <li><b>Wann:</b> erst wenn jeder aktive Host dieser USV seinen Shutdown angenommen
+          hat: direkt nach „Dieser Host“, oder nach der letzten Stufe, wenn die Appliance
+          woanders läuft. Ein Host, der planmäßig an einer anderen USV weiterläuft
+          (UND-Logik, die andere Einspeisung noch am Netz), heißt „noch nicht“: Die USV
+          wartet, bis auch er aus ist. Ein Host, der nicht heruntergefahren werden konnte,
+          heißt kein Befehl und ein kritisches Event (<a href="#ev-1022">1022</a>). Höchstens
+          einmal je USV und Ausfall.</li>
+          <li><b>Was:</b> <code>shutdown.return</code>, das den Ausgang nach der Verzögerung
+          ab- und mit dem Netz wieder einschaltet. Die <b>Verzögerung</b> (Standard
+          180&nbsp;s, mindestens 60&nbsp;s) muss den langsamsten Host dieser USV abdecken,
+          einschließlich der Shutdown-Timeouts seiner Gäste. PVE-UPS setzt
+          <code>ups.delay.shutdown</code>, liest den Wert zurück und sendet nichts, wenn der
+          Treiber einen kürzeren behält.</li>
+          <li><b>Netz zurück vor dem Abschalten:</b> Läuft die Appliance noch (sie hängt nicht
+          an dieser USV), sendet sie <code>shutdown.reboot</code>, sobald das Netz 30&nbsp;s
+          stabil anliegt; der Ausgang geht dann aus und von selbst wieder an
+          (<a href="#ev-1024">1024</a>). Fällt das Netz vor diesem Abschalten erneut aus,
+          geht noch einmal <code>shutdown.return</code> hinaus. Läuft die Appliance auf
+          „Dieser Host“, ist sie dann schon weg, und das Verhalten der USV entscheidet:
+          Manche Geräte schalten mit dem Netz von selbst wieder ein, andere bleiben aus.</li>
+          <li><b>Dry-Run und die Simulationen</b> senden nie etwas; sie protokollieren, was
+          gesendet worden wäre (<a href="#ev-1023">1023</a>).</li>
+          <li><b>Prüfen und testen:</b> „USV-Befehle prüfen“ zeigt, was die USV anbietet
+          (<code>LIST CMD</code>). Bietet sie auch <code>shutdown.stop</code> an und
+          veröffentlicht der Treiber <code>ups.timer.shutdown</code>, startet „Abschalten
+          testen“ einen Countdown von 300&nbsp;s, prüft, dass er läuft, und bricht ihn wieder
+          ab. Während eines Ausfalls nicht verfügbar.</li>
+        </ul>
+        <p>Für PVE-UPS einen eigenen upsd-Benutzer mit genau diesen Rechten in
+        <code>upsd.users</code> anlegen, nicht <code>instcmds = all</code>:</p>
+<pre><code>[pveups]
+    password = change-me
+    instcmds = shutdown.return
+    instcmds = shutdown.reboot
+    instcmds = shutdown.stop
+    # nur falls ups.delay.shutdown nicht schon in ups.conf gesetzt ist:
+    actions = SET</code></pre>
+        <p><code>shutdown.reboot</code> deckt das Netz ab, das vor dem Abschalten zurückkommt,
+        <code>shutdown.stop</code> braucht nur der Test. Eine USV mit eingeschaltetem
+        Abschalten, die keinen Host versorgt, wird nie abgeschaltet; der Selbsttest weist
+        darauf hin (<a href="#ev-4010">4010</a>).</p>
+        <div class="callout warn">
+          <span>Die Hosts müssen im BIOS bzw. in der Firmware auf <b>Einschalten nach
+          Stromausfall</b> stehen. Sonst bleiben sie aus, auch wenn der Ausgang zurückkommt.</span>
         </div>
 
         <h3>Leistung in Watt</h3>
@@ -1310,6 +1369,12 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
             <tr><td>NUT-Server liefert veraltete Daten</td><td>gilt als nicht erreichbar (Alarm), nie als „Netzbetrieb"</td></tr>
             <tr><td>USV antwortet, meldet aber keine brauchbare Stromquelle</td><td>gilt als nicht erreichbar (Alarm), nie als „Netzbetrieb"</td></tr>
             <tr><td>Dry-Run aktiv</td><td>Auslöser wird erkannt + protokolliert, nichts wird heruntergefahren</td></tr>
+            <tr><td>USV-Ausgang abschalten an (NUT), jeder versorgte Host ist aus</td><td>die
+            USV schaltet ihren Ausgang nach der Verzögerung ab und die Hosts mit dem Netz
+            wieder ein</td></tr>
+            <tr><td>Netz kehrt vor diesem Abschalten zurück</td><td>Appliance läuft noch:
+            Aus/Ein-Zyklus, sobald das Netz 30&nbsp;s stabil ist; sonst entscheidet die
+            USV</td></tr>
             <tr><td>Netz kehrt zurück</td><td>Zustand wird zurückgesetzt; ein bereits
             gesendeter Shutdown nach „Wieder scharf nach Netzrückkehr"</td></tr>
           </tbody>
