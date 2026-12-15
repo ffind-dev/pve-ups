@@ -29,7 +29,7 @@ def _isolated_engine_state(tmp_path, monkeypatch):
 
 
 def _vars(**extra):
-    return {**SCENARIOS["battery"], "ups.delay.shutdown": "20", "ups.timer.shutdown": "-1",
+    return {**SCENARIOS["battery"], "ups.delay.shutdown": "120", "ups.timer.shutdown": "-1",
             **extra}
 
 
@@ -51,16 +51,16 @@ def _instcmds(srv):
 # --- NUT protocol --------------------------------------------------------------
 async def test_power_off_sets_the_delay_then_sends_and_verifies_by_timer():
     async with _srv() as srv:
-        res = await nut.power_off(_cfg(srv.port, delay_s=120), "shutdown.return")
-    assert res.ok and res.verified and res.delay_s == 120
-    assert srv.sent == ['SET VAR ups ups.delay.shutdown "120"', "INSTCMD ups shutdown.return"]
+        res = await nut.power_off(_cfg(srv.port, delay_s=180), "shutdown.return")
+    assert res.ok and res.verified and res.delay_s == 180
+    assert srv.sent == ['SET VAR ups ups.delay.shutdown "180"', "INSTCMD ups shutdown.return"]
     assert "counting down" in res.message
 
 
 async def test_power_off_verifies_by_tracking_where_upsd_supports_it():
     async with _srv(tracking=True) as srv:
         srv.variables.pop("ups.timer.shutdown")
-        res = await nut.power_off(_cfg(srv.port, delay_s=20), "shutdown.return")
+        res = await nut.power_off(_cfg(srv.port, delay_s=120), "shutdown.return")
     assert res.ok and res.verified and "tracking" in res.message
     assert srv.sent == ["INSTCMD ups shutdown.return"]  # delay already right: no SET VAR
 
@@ -68,7 +68,7 @@ async def test_power_off_verifies_by_tracking_where_upsd_supports_it():
 async def test_unverifiable_command_is_reported_as_such():
     async with _srv() as srv:
         srv.variables.pop("ups.timer.shutdown")
-        res = await nut.power_off(_cfg(srv.port, delay_s=20), "shutdown.return")
+        res = await nut.power_off(_cfg(srv.port, delay_s=120), "shutdown.return")
     assert res.ok and not res.verified and "could not be verified" in res.message
 
 
@@ -148,7 +148,7 @@ async def test_the_test_starts_a_long_countdown_and_stops_it_again():
     async with _srv() as srv:
         res = await nut.power_off_test(_cfg(srv.port))
         assert srv.variables["ups.timer.shutdown"] == "-1"
-        assert srv.variables["ups.delay.shutdown"] == "20"  # put back
+        assert srv.variables["ups.delay.shutdown"] == "120"  # put back
     assert res.ok and res.stopped
     assert f'SET VAR ups ups.delay.shutdown "{nut.TEST_DELAY_S}"' in srv.sent
     assert "INSTCMD ups shutdown.stop" in srv.sent
@@ -174,6 +174,8 @@ def test_existing_configs_load_unchanged_and_power_off_is_off():
     assert cfg.power_off.enabled is False and cfg.power_off.command == "shutdown.return"
     bad = NutConfig.model_validate({"type": "nut", "power_off": {"delay_s": 5}})
     assert bad.power_off.delay_s == 180 and "power_off.delay_s" in bad._corrections[0]
+    assert NutPowerOff(delay_s=30).delay_s == 180  # below the 60 s minimum
+    assert NutPowerOff(delay_s=60).delay_s == 60
     with pytest.raises(ValueError):
         NutPowerOff(command="driver.killpower")
 

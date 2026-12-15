@@ -475,7 +475,7 @@ I18N.en = {
   "cfg.poffCmd": "Command",
   "cfg.poffCmdTitle": "shutdown.return (preferred): off after the delay, back on when mains returns.",
   "cfg.poffDelay": "Delay (s)",
-  "cfg.poffDelayTitle": "Seconds the UPS waits before cutting its output (ups.delay.shutdown). Must cover the slowest host this UPS feeds. Read back after setting; nothing is sent if the driver keeps a shorter value.",
+  "cfg.poffDelayTitle": "Seconds the UPS waits before cutting its output (ups.delay.shutdown). At least 60 s. Must cover the slowest host this UPS feeds, including the shutdown timeouts of its guests. Read back after setting; nothing is sent if the driver keeps a shorter value.",
   "cfg.poffCheck": "Check UPS commands",
   "cfg.poffTest": "Test power-off",
   "cfg.poffListCmd": "LIST CMD:",

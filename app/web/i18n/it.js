@@ -475,7 +475,7 @@ I18N.it = {
   "cfg.poffCmd": "Comando",
   "cfg.poffCmdTitle": "shutdown.return (consigliato): spegne dopo il ritardo, riaccende al ritorno della rete.",
   "cfg.poffDelay": "Ritardo (s)",
-  "cfg.poffDelayTitle": "Secondi di attesa dell'UPS prima di spegnere l'uscita (ups.delay.shutdown). Deve coprire l'host più lento di questo UPS. Riletto dopo l'impostazione; se il driver tiene un valore più breve non viene inviato nulla.",
+  "cfg.poffDelayTitle": "Secondi di attesa dell'UPS prima di spegnere l'uscita (ups.delay.shutdown). Almeno 60 s. Deve coprire l'host più lento di questo UPS, compresi i timeout di spegnimento dei suoi guest. Riletto dopo l'impostazione; se il driver tiene un valore più breve non viene inviato nulla.",
   "cfg.poffCheck": "Verifica comandi UPS",
   "cfg.poffTest": "Prova spegnimento",
   "cfg.poffListCmd": "LIST CMD:",

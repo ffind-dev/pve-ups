@@ -475,7 +475,7 @@ I18N.de = {
   "cfg.poffCmd": "Befehl",
   "cfg.poffCmdTitle": "shutdown.return (empfohlen): aus nach der Verzögerung, wieder an, wenn das Netz zurück ist.",
   "cfg.poffDelay": "Verzögerung (s)",
-  "cfg.poffDelayTitle": "Sekunden, die die USV vor dem Abschalten wartet (ups.delay.shutdown). Muss den langsamsten Host dieser USV abdecken. Wird nach dem Setzen zurückgelesen; behält der Treiber einen kürzeren Wert, wird nichts gesendet.",
+  "cfg.poffDelayTitle": "Sekunden, die die USV vor dem Abschalten wartet (ups.delay.shutdown). Mindestens 60 s. Muss den langsamsten Host dieser USV abdecken, einschließlich der Shutdown-Timeouts seiner Gäste. Wird nach dem Setzen zurückgelesen; behält der Treiber einen kürzeren Wert, wird nichts gesendet.",
   "cfg.poffCheck": "USV-Befehle prüfen",
   "cfg.poffTest": "Abschalten testen",
   "cfg.poffListCmd": "LIST CMD:",

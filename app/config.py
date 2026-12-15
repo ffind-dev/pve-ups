@@ -254,14 +254,15 @@ class NutPowerOff(BaseModel):
     enabled: bool = False
     command: Literal["shutdown.return"] = "shutdown.return"
     # Seconds the UPS waits before cutting the output. Has to cover the slowest host it
-    # feeds; nothing here can know that time, so it is the operator's explicit setting.
+    # feeds, guests' shutdown timeouts included; nothing here can know that time, so it is
+    # the operator's explicit setting. At least 60 s.
     delay_s: int = 180
 
     _corrections: list[str] = PrivateAttr(default_factory=list)
 
     @model_validator(mode="after")
     def _repair_ranges(self) -> "NutPowerOff":
-        _repair(self, "delay_s", lo=10, hi=3600)
+        _repair(self, "delay_s", lo=60, hi=3600)
         return self
 
 
