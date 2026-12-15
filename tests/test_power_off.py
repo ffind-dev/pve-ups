@@ -375,7 +375,32 @@ async def test_without_this_host_sent_after_the_last_stage():
 
 
 async def test_withheld_with_a_critical_event_when_a_fed_host_keeps_running():
-    # pve02 needs both feeds ("all"); only A is down, so A still powers a running host.
+    # pve02 is due on A but every shutdown attempt fails: A still powers a running host.
+    io = RecIO(host_ok=lambda h: h.name != "pve02")
+    eng, events = _engine([_h("pve01"), _h("pve02")], io=io)
+    _low(eng, "a")
+    for _ in range(engine_mod.MAX_SHUTDOWN_ATTEMPTS + 2):
+        await eng._evaluate()
+    assert io.calls == []
+    assert [(c, s) for c, s, _ in events if c == 1022] == [(1022, db.CRITICAL)]
+
+
+async def test_a_shared_host_on_another_feed_is_not_yet_not_withheld():
+    # Only pve02 (on A+B, "all") and A fails: a normal redundant outage, no decision.
+    io = RecIO()
+    eng, events = _engine([_h("pve02", ups_ids=["a", "b"], ups_policy="all")],
+                          ups=("a", "b"), io=io)
+    _low(eng, "a")
+    _mains(eng, "b")
+    for _ in range(5):
+        await eng._evaluate()
+    assert io.order == [] and io.calls == []
+    assert not [c for c, _, _ in events if c in (1022, 1027)]
+
+
+async def test_a_then_b_powers_off_both():
+    # pve01 on A, pve02 on A+B ("all"). A fails: pve01 goes down, A waits for pve02.
+    # Then B fails: pve02 goes down, and both A and B are powered off.
     io = RecIO()
     eng, events = _engine(
         [_h("pve01", ups_ids=["a"]), _h("pve02", ups_ids=["a", "b"], ups_policy="all")],
@@ -384,10 +409,26 @@ async def test_withheld_with_a_critical_event_when_a_fed_host_keeps_running():
     _low(eng, "a")
     _mains(eng, "b")
     await eng._evaluate()
-    assert io.order == ["pve01"] and io.calls == []
-    assert [(c, s) for c, s, _ in events if c == 1022] == [(1022, db.CRITICAL)]
     await eng._evaluate()
-    assert len([c for c, _, _ in events if c == 1022]) == 1
+    assert io.order == ["pve01"] and io.calls == []
+    _low(eng, "b")
+    await eng._evaluate()
+    assert sorted(io.calls) == [("a", "shutdown.return"), ("b", "shutdown.return")]
+    assert not [c for c, _, _ in events if c in (1022, 1027)]
+
+
+async def test_a_shared_host_still_on_another_feed_when_this_host_leaves_is_a_warning():
+    io = RecIO()
+    eng, events = _engine(
+        [_h("pve02", ups_ids=["a", "b"], ups_policy="all"),
+         _h("self", ups_ids=["a"], this_host=True)],
+        ups=("a", "b"), io=io,
+    )
+    _low(eng, "a")
+    _mains(eng, "b")
+    await eng._evaluate()
+    assert io.calls == []
+    assert [(c, s) for c, s, _ in events if c == 1022] == [(1022, db.WARNING)]
 
 
 async def test_empty_ups_ids_means_every_ups_feeds_the_host():

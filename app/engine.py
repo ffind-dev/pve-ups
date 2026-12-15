@@ -4310,10 +4310,13 @@ class Engine:
         event's notifications go out), and after the last stage of every sweep. While
         ``this_host`` is due or fired but not yet sent, every UPS waits for it; once it
         accepted, each is decided at once, since there is no later poll. Without a
-        ``this_host`` in this outage, a UPS whose hosts are still being shut down (or
-        retried) waits for a later poll. Anything short of "every host it feeds is down"
-        is a CRITICAL event and no command, because cutting the output would take a
-        running host with it.
+        ``this_host`` in this outage, a UPS waits while any host it feeds is up and not
+        given up on: still being shut down or retried, or not due at all because it runs
+        on another feed (ups_policy "all") and may still become due. A fed host that was
+        due but is still running is a CRITICAL event and no command, because cutting the
+        output would take it with it; one that is not due when ``this_host`` leaves is a
+        WARNING (it runs on another feed by design). Mains back first: see
+        _power_off_mains_back.
         """
         phase = self._this_host_phase()
         if phase == "waiting":
@@ -4331,14 +4334,17 @@ class Engine:
                 ))
                 continue
             up = [h for h in fed if not self._host_down(h)]
-            pending = [
+            # Due: fired (given up on), or with a trigger or cluster unit of its own. A fed
+            # host that is up and not due runs on another feed (ups_policy "all"): that is
+            # "not yet", not a reason to withhold — this UPS may still go once it is down.
+            due_up = [
                 h for h in up
-                if not self.host_fired.get(h.key)
-                and (self._host_trigger_reason(h) or h.key in self.cluster_unit_hosts)
+                if self.host_fired.get(h.key) or self._host_trigger_reason(h)
+                or h.key in self.cluster_unit_hosts
             ]
-            if pending and phase != "going":
-                continue
-            due.append(self._power_off_ups(u, fed, up))
+            if phase != "going" and any(not self.host_fired.get(h.key) for h in up):
+                continue  # a host not due yet, or one still being shut down or retried
+            due.append(self._power_off_ups(u, fed, up, due_up))
         # Concurrently: after this_host accepted, the appliance has seconds left, not a
         # power-off budget per UPS.
         for outcome in await asyncio.gather(*due, return_exceptions=True):
@@ -4356,11 +4362,11 @@ class Engine:
         )
 
     async def _power_off_ups(self, u: UpsBase, fed: list[HostConfig],
-                             up: list[HostConfig]) -> None:
+                             up: list[HostConfig], due_up: list[HostConfig]) -> None:
         po = u.power_off  # type: ignore[attr-defined]
         rec: dict = {"sent": False, "feeds_this_host": any(h.this_host for h in fed)}
         self.power_off_state[u.id] = rec  # decided: never again this outage
-        if up:
+        if due_up:
             await self._emit(
                 EV.UPS_POWER_OFF_WITHHELD(f"UPS {u.label}: power-off withheld", ups=u.id),
                 f"Not every host this UPS feeds is shut down (still running: "
@@ -4368,6 +4374,15 @@ class Engine:
                 f"cutting the output would take them down hard. The UPS keeps its "
                 f"output on until the battery runs out.",
                 db.CRITICAL,
+            )
+            return
+        if up:  # only after this_host accepted: the last chance, and they are not due
+            await self._emit(
+                EV.UPS_POWER_OFF_WITHHELD(f"UPS {u.label}: power-off withheld", ups=u.id),
+                f"{', '.join(h.name for h in up)} still run on another UPS, as their "
+                f"ups_policy allows, so {po.command} was NOT sent. This appliance is "
+                f"shutting down, so nothing sends it later; the UPS keeps its output on.",
+                db.WARNING,
             )
             return
         if self.cfg.dry_run or self.sandbox:
