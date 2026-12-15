@@ -409,8 +409,9 @@ when mains returns (with the BIOS set to power on after AC loss).
   (`ups_policy: all`, not due) is "not yet": the UPS waits, and goes once that host is
   down too. A fed host that was due but is still running means nothing is sent and a
   critical event says why; one still on another feed when `this_host` leaves gets a
-  warning. If the outage ends without a decision (`this_host` could not be shut
-  down, or mains returned while some hosts were already off), an event says so. At most
+  warning. If the outage ends without a decision (`this_host`, which it feeds, could not
+  be shut down, or mains returned while some hosts were already off), an event says so. A
+  UPS that does not feed a failed `this_host` goes the way it would without one. At most
   once per UPS and outage; bounded to a few seconds. A UPS that feeds no enabled host is
   never powered off; the self-test points that out.
 - **What:** `shutdown.return` (off after the delay, back on with mains). The delay is an

@@ -4310,8 +4310,9 @@ class Engine:
         Runs right after ``this_host`` accepted its shutdown (from _fire_host, before that
         event's notifications go out), and after the last stage of every sweep. While
         ``this_host`` is due or fired but not yet sent, every UPS waits for it; once it
-        accepted, each is decided at once, since there is no later poll. Without a
-        ``this_host`` in this outage, a UPS waits while any host it feeds is up and not
+        accepted, each is decided at once, since there is no later poll. If it failed for
+        good, a UPS that feeds it ends undecided. Otherwise (or without a ``this_host`` in
+        this outage) a UPS waits while any host it feeds is up and not
         given up on: still being shut down or retried, or not due at all because it runs
         on another feed (ups_policy "all") and may still become due. A fed host that was
         due but is still running is a CRITICAL event and no command, because cutting the
@@ -4328,7 +4329,9 @@ class Engine:
             fed = self._fed_hosts(u)
             if rt is None or not rt.triggered or not fed:
                 continue  # feeding nothing is a config hint (_warn_about_idle_power_off)
-            if phase == "failed":
+            # this_host failed for good: only a UPS that feeds it is left undecided; it is
+            # still running, so the others go the way they would without a this_host.
+            if phase == "failed" and any(h.this_host for h in fed):
                 due.append(self._power_off_undecided(
                     u, "this_host could not be shut down (every attempt failed), and the "
                        "power-off only goes out after it accepted its shutdown"

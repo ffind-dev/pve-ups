@@ -342,6 +342,22 @@ async def test_this_host_failing_for_good_is_said_once_and_nothing_is_sent():
     assert len(said) == 1 and said[0][0] == db.WARNING and "this_host" in said[0][1]
 
 
+async def test_this_host_failing_for_good_leaves_other_ups_devices_the_normal_way():
+    io = RecIO(host_ok=lambda h: not h.this_host)
+    eng, events = _engine(
+        [_h("pve01", ups_ids=["b"]), _h("self", ups_ids=["a"], this_host=True)],
+        ups=("a", "b"), io=io,
+    )
+    _low(eng, "a")
+    _low(eng, "b")
+    for _ in range(engine_mod.MAX_SHUTDOWN_ATTEMPTS + 2):
+        await eng._evaluate()
+    assert io.calls == [("b", "shutdown.return")]
+    said = [b for c, _, b in events if c == 1027]
+    assert len(said) == 1 and "this_host" in said[0]  # A, which feeds it
+    assert "a" in eng.power_off_state and not eng.power_off_state["a"]["sent"]
+
+
 async def test_mains_back_before_the_decision_with_hosts_down_is_said_once():
     # pve02 fails once, so A waits for its retry; mains returns in between.
     io = RecIO(host_ok=lambda h: h.name != "pve02")
