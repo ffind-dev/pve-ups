@@ -45,6 +45,7 @@ class UpsSourceType(str, Enum):
 
     snmp = "snmp"  # UPS with an SNMP network card, RFC 1628
     nut = "nut"  # any Network UPS Tools server (upsd) over TCP
+    apcupsd = "apcupsd"  # apcupsd NIS over TCP
 
 
 class SnmpVersion(str, Enum):
@@ -319,13 +320,36 @@ class NutConfig(UpsBase):
         return self
 
 
+class ApcupsdConfig(UpsBase):
+    """Read-only network information server of apcupsd."""
+    type: Literal["apcupsd"] = "apcupsd"
+    host: str = ""
+    port: int = 3551
+    timeout_s: float = 3.0
+    _corrections: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.host.strip())
+
+    def _fallback_label(self) -> str:
+        return self.host
+
+    @model_validator(mode="after")
+    def _repair_ranges(self) -> "ApcupsdConfig":
+        _repair(self, "port", lo=1, hi=65535)
+        _repair(self, "timeout_s", lo=0.5, hi=60.0)
+        return self
+
+
 # Discriminated union of every supported source. Adding a type means: a model here, a
 # branch in app/sources.py, an entry in UpsSourceType and the matching i18n keys.
-UpsSource = Annotated[Union[SnmpConfig, NutConfig], Field(discriminator="type")]
+UpsSource = Annotated[Union[SnmpConfig, NutConfig, ApcupsdConfig], Field(discriminator="type")]
 
 UPS_SOURCE_MODELS: dict[str, type[UpsBase]] = {
     "snmp": SnmpConfig,
     "nut": NutConfig,
+    "apcupsd": ApcupsdConfig,
 }
 
 
