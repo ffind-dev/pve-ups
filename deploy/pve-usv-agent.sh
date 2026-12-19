@@ -21,6 +21,7 @@ QUEUE="$AGENT_DIR/queue"
 RESULT="$AGENT_DIR/result.json"
 LOGFILE="$AGENT_DIR/agent.log"
 APP_DIR=/opt/pve-usv
+CONF_FILE=/etc/pve-usv/config.yaml  # same path as PVE_USV_CONFIG in pve-usv.service
 
 mkdir -p "$AGENT_DIR" 2>/dev/null || true
 NEED_RESTART=0
@@ -82,6 +83,24 @@ install_units() {
   systemctl enable --now pve-usv-agent.timer >/dev/null 2>&1 || true
 }
 
+backup_config() {  # <running version> -> copy of config.yaml as config.yaml.pre-<version>
+  # Taken before anything is replaced. An older release refuses a config that names a
+  # target or source type it does not know yet, so going back after the new version has
+  # saved one needs the file as the old version wrote it. Best effort: a failed copy is
+  # logged, never a reason to refuse the update.
+  local ver dst
+  ver="$(printf '%s' "${1:-unknown}" | tr -cd 'A-Za-z0-9._-')"
+  [ -n "$ver" ] || ver=unknown
+  [ -f "$CONF_FILE" ] || return 0
+  dst="$CONF_FILE.pre-$ver"
+  if cp -p "$CONF_FILE" "$dst" 2>/dev/null; then
+    chmod 0600 "$dst" 2>/dev/null || true
+    log_line "Configuration saved as $dst"
+  else
+    log_line "WARNING: could not save a copy of the configuration to $dst"
+  fi
+}
+
 do_update() {
   local job="$1" pkg="$2" vb va out rc pip_out note=""
   vb="$(read_version "$APP_DIR/app/__init__.py")"
@@ -92,6 +111,8 @@ do_update() {
     write_result false "$job" "$vb" "$vb" "" "Package not found: $pkg"
     return 0
   fi
+
+  backup_config "$vb"
 
   out="$(python3 - "$pkg" "$APP_DIR" 2>&1 <<'PY'
 import os, shutil, sys, tarfile, tempfile, zipfile
