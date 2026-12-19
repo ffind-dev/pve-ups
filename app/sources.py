@@ -16,8 +16,8 @@ import asyncio
 import logging
 from typing import Optional
 
-from . import nut, ups
-from .config import NutConfig, SnmpConfig, UpsBase
+from . import apcupsd, nut, ups
+from .config import ApcupsdConfig, NutConfig, SnmpConfig, UpsBase
 from .ups import ProbeResult, UpsState
 
 log = logging.getLogger("pve-usv.sources")
@@ -44,6 +44,8 @@ def poll_budget_s(cfg: UpsBase) -> float:
     if isinstance(cfg, SnmpConfig):
         # Two profiles' worth of GETs under "auto", each timeout_s per try plus retries.
         return max(1.0, float(cfg.timeout_s)) * (max(0, int(cfg.retries)) + 1) * 2
+    if isinstance(cfg, ApcupsdConfig):
+        return float(cfg.timeout_s) + 0.5
     if isinstance(cfg, NutConfig):
         # Login plus the variable list. Each read is bounded individually, but the list
         # loop is not bounded as a whole — a upsd that answers one line just inside the
@@ -95,6 +97,8 @@ def estimate_power(cfg: UpsBase, state: UpsState) -> None:
 
 
 async def _poll(cfg: UpsBase) -> UpsState:
+    if isinstance(cfg, ApcupsdConfig):
+        return await apcupsd.poll(cfg)
     if isinstance(cfg, NutConfig):
         return await nut.poll(cfg)
     if isinstance(cfg, SnmpConfig):
@@ -112,6 +116,8 @@ def poll_hint(cfg: UpsBase, state: UpsState, result: ProbeResult) -> Optional[st
 
 async def probe(cfg: UpsBase) -> ProbeResult:
     """Per-object diagnosis for the manual test button. Never raises."""
+    if isinstance(cfg, ApcupsdConfig):
+        return await apcupsd.probe(cfg)
     if isinstance(cfg, NutConfig):
         return await nut.probe(cfg)
     if isinstance(cfg, SnmpConfig):

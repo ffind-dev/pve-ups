@@ -689,11 +689,11 @@ function getChk(id) { return $(id).checked; }
 const AUTH_PROTOS = [["none", t("proto.none")], ["md5", "MD5"], ["sha", "SHA"], ["sha256", "SHA-256"], ["sha512", "SHA-512"]];
 const PRIV_PROTOS = [["none", t("proto.none")], ["des", "DES"], ["aes", "AES-128"], ["aes256", "AES-256"]];
 // Must match config.UpsSourceType; tests/test_i18n.py keeps the labels in both dictionaries.
-const SOURCE_TYPES = [["snmp", t("src.snmp")], ["nut", t("src.nut")]];
+const SOURCE_TYPES = [["snmp", t("src.snmp")], ["nut", t("src.nut")], ["apcupsd", t("src.apcupsd")]];
 // Must match config.SnmpMib; tests/test_i18n.py keeps the labels in both dictionaries.
 const SNMP_MIBS = [["auto", t("mib.auto")], ["rfc1628", t("mib.rfc1628")], ["apc", t("mib.apc")],
   ["cyberpower", t("mib.cyberpower")]];
-const DEFAULT_PORTS = { snmp: 161, nut: 3493 };
+const DEFAULT_PORTS = { snmp: 161, nut: 3493, apcupsd: 3551 };
 // Must match config.HostType; tests/test_i18n.py keeps the labels in both dictionaries.
 const HOST_TYPES = [["pve", t("htype.pve")], ["pbs", t("htype.pbs")]];
 const HOST_DEFAULT_PORTS = { pve: 8006, pbs: 8007 };
@@ -919,6 +919,7 @@ function upsFromCard(div) {
       keep_shutdown_on_comm_loss: tri(".o_ksc"),
     },
   };
+  if (type === "apcupsd") return base;
   if (type === "nut") {
     const np = q(".u_nut_pass").value;
     return Object.assign(base, {
