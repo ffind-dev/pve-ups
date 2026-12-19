@@ -459,7 +459,9 @@ class UpsState:
 
         def rank(key: str) -> tuple[int, str]:
             name = _object_name(key)
-            lead = ("ups.status", "battery", "ups.timer", "ups")
+            # NUT variable names first, then apcupsd's report fields (#65).
+            lead = ("ups.status", "battery", "ups.timer", "ups", "STATUS", "BCHARGE",
+                    "TIMELEFT", "TONBATT")
             return (next((i for i, p in enumerate(lead) if name.startswith(p)), len(lead)),
                     name)
 

@@ -826,6 +826,9 @@ function addUpsCard(u, open) {
         <pre class="u_poff_cmds" hidden style="white-space:pre-wrap;font-family:monospace;font-size:.85em"></pre>
       </details>
     </div>
+    <div class="u_apc" hidden>
+      <p class="muted" style="margin:.15rem 0 0"><span class="chip beta">${esc(t("common.beta"))}</span> ${esc(t("cfg.apcHint"))}</p>
+    </div>
     <div class="row u_tuning">
       <label title="${esc(t("cfg.timeoutTitle"))}">${esc(t("cfg.timeout"))} <input class="u_timeout" type="number" step="0.5" min="0.5" value="${u.timeout_s ?? 3}" /></label>
       <label class="u_retries_wrap" title="${esc(t("cfg.retriesTitle"))}">${esc(t("cfg.retries"))} <input class="u_retries" type="number" min="0" value="${u.retries ?? 1}" /></label>
@@ -863,7 +866,8 @@ function addUpsCard(u, open) {
     const ty = div.querySelector(".u_type").value;
     div.querySelector(".u_snmp").hidden = ty !== "snmp";
     div.querySelector(".u_nut").hidden = ty !== "nut";
-    // Retries are an SNMP notion; the NUT client talks TCP and has a timeout only.
+    div.querySelector(".u_apc").hidden = ty !== "apcupsd";
+    // Retries are an SNMP notion; NUT and apcupsd talk TCP and have a timeout only.
     div.querySelector(".u_retries_wrap").hidden = ty !== "snmp";
     updSum();
   };
@@ -919,6 +923,7 @@ function upsFromCard(div) {
       keep_shutdown_on_comm_loss: tri(".o_ksc"),
     },
   };
+  // apcupsd's network information server has no credentials and nothing else to set.
   if (type === "apcupsd") return base;
   if (type === "nut") {
     const np = q(".u_nut_pass").value;

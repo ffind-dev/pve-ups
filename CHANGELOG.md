@@ -10,6 +10,29 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+### Added
+- **apcupsd as a UPS source** (Beta, #65; thanks @bbbzzzz): a UPS that an existing apcupsd
+  already manages — Unraid, pfSense, OPNsense, a server with an APC on USB — is read through
+  apcupsd's network information server (TCP 3551), without replacing the daemon. Read-only
+  and without credentials; apcupsd needs `NETSERVER on` and a `NISIP` that covers the
+  appliance. The UPS power-off stays NUT-only. Where the choice is free, NUT remains the
+  recommended way.
+- apcupsd's own shutdown is honoured: once its `BATTERYLEVEL`, `MINUTES` or `TIMEOUT` fires,
+  apcupsd replaces the whole status with `SHUTTING DOWN`, and typically cuts the UPS output
+  after its machine is down. That status counts as on battery with a low battery — the hosts
+  it feeds are shut down at once, like NUT's `FSD` — rather than as an unreadable reading,
+  which would never have fired.
+- apcupsd reporting `COMMLOST`, or readings it has not refreshed for more than three
+  minutes (compared on apcupsd's own clock), counts as "answers, but cannot be read": an
+  alarm, never a shutdown, and never the comms-loss opt-in. A running battery countdown
+  keeps running.
+- `tests/apcupsdsim.py`, a fake apcupsd NIS for development and the test suite, modelled on
+  a report captured from apcupsd 3.14.14.
+
+### Changed
+- The UPS test's "stale data" label now names both cases it covers: a NUT driver or an
+  apcupsd that has lost contact with the UPS.
+
 ## [4.6.0] - 2026-12-15
 
 A release about the end of an outage. A short outage used to leave every host off: the

@@ -321,11 +321,20 @@ class NutConfig(UpsBase):
 
 
 class ApcupsdConfig(UpsBase):
-    """Read-only network information server of apcupsd."""
+    """A UPS read from the network information server (NIS) of apcupsd over TCP (#65).
+
+    Strictly read-only — NIS has no way to send anything to the UPS — and without
+    credentials, because NIS has none. apcupsd needs ``NETSERVER on`` and a ``NISIP`` that
+    covers this appliance. Beta: NUT remains the recommended way where the choice is free.
+    """
+
     type: Literal["apcupsd"] = "apcupsd"
-    host: str = ""
-    port: int = 3551
+
+    host: str = ""  # machine running apcupsd
+    port: int = 3551  # NISPORT
+    # Covers connect, request and the whole report (one absolute deadline).
     timeout_s: float = 3.0
+
     _corrections: list[str] = PrivateAttr(default_factory=list)
 
     @property
