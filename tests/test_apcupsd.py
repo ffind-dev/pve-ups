@@ -97,9 +97,20 @@ async def test_mains_report_is_mapped():
     assert (s.power_source, s.battery_status) == ("mains", "normal")
     assert (s.battery_charge_pct, s.runtime_remaining_min, s.load_pct) == (100, 42, 37)
     assert (s.input_voltage, s.input_voltage_nominal, s.power_nominal_w) == (231.0, 230.0, 1000)
-    assert s.model == "Smart-UPS 1500" and s.test_result == "NO"
+    assert s.model == "Smart-UPS 1500"
+    assert s.test_result is None  # "NO" = no result since apcupsd started, not "failed"
     assert s.seconds_on_battery is None  # apcupsd keeps the last outage's length on mains
     assert s.battery_status_detail == "STATUS=ONLINE"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, shown", [
+    ("OK", "Passed"), ("BT", "Failed: battery capacity"), ("NG", "Failed: overload"),
+    ("NO", None), ("IP", "IP"),  # unknown codes pass through rather than vanish
+])
+async def test_self_test_codes_are_readable(code, shown):
+    s = await _poll("mains", extra={"SELFTEST": code})
+    assert s.test_result == shown
 
 
 @pytest.mark.asyncio

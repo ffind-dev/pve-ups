@@ -98,6 +98,15 @@ _LOW_FLAGS = {"LOWBATT", "NOBATT"}
 _STALE_FLAGS = {"COMMLOST", "SLAVEDOWN"}
 _SHUTTING_DOWN = "SHUTTING DOWN"
 
+# SELFTEST codes -> readable result. "NO" means there is no result since apcupsd started;
+# shown verbatim it read as "the test failed" on the dashboard.
+_SELFTEST = {
+    "OK": "Passed",
+    "BT": "Failed: battery capacity",
+    "NG": "Failed: overload",
+    "NO": None,
+}
+
 # Probe statuses (ups.PROBE_STATUSES) for an answer that cannot be used.
 _STALE = "stale"   # apcupsd answers, but its reading of the UPS is not current
 _ERROR = "error"   # no answer, or not a usable report at all
@@ -234,7 +243,8 @@ def _apply_report(state: UpsState, records: dict[str, str]) -> None:
     flags = set(status.split())
     state.battery_status_detail = f"STATUS={status}"
     state.model = records.get("MODEL") or None
-    state.test_result = records.get("SELFTEST") or None
+    selftest = records.get("SELFTEST", "").strip()
+    state.test_result = _SELFTEST.get(selftest.upper(), selftest or None)
 
     if status == _SHUTTING_DOWN:
         # apcupsd has decided its battery will not last — battery level, remaining runtime,

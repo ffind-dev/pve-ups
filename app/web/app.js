@@ -827,7 +827,7 @@ function addUpsCard(u, open) {
       </details>
     </div>
     <div class="u_apc" hidden>
-      <p class="muted" style="margin:.15rem 0 0"><span class="chip beta">${esc(t("common.beta"))}</span> ${esc(t("cfg.apcHint"))}</p>
+      <p class="muted" style="margin:.15rem 0 .6rem"><span class="chip beta">${esc(t("common.beta"))}</span> ${esc(t("cfg.apcHint"))}</p>
     </div>
     <div class="row u_tuning">
       <label title="${esc(t("cfg.timeoutTitle"))}">${esc(t("cfg.timeout"))} <input class="u_timeout" type="number" step="0.5" min="0.5" value="${u.timeout_s ?? 3}" /></label>
