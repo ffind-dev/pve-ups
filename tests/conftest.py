@@ -10,3 +10,14 @@ def _isolated_trace(tmp_path, monkeypatch):
     from app import trace
 
     monkeypatch.setattr(trace, "TRACE_PATH", tmp_path / "trace.db")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_engine_state(tmp_path, monkeypatch):
+    # Every engine persists its on-battery timer, and a test that builds one without this
+    # wrote the real engine-state.json (test_trace did) — which the next test's engine then
+    # restored as an outage in progress. Same for the history (#37).
+    from app import engine, history
+
+    monkeypatch.setattr(engine, "STATE_PATH", tmp_path / "engine-state.json")
+    monkeypatch.setattr(history, "HISTORY_PATH", tmp_path / "history.db")
