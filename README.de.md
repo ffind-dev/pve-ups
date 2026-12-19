@@ -301,6 +301,11 @@ unterscheiden sich von Proxmox VE und erklären die Befehle oben:
     ihre Werte fest vor (QNAP: USV-Name `qnapups`, Benutzer `admin`, Kennwort `123456`;
     Synology: USV-Name und Benutzer `ups`, kein Kennwort) und antworten nur Hosts, die in
     ihrer Freigabeliste stehen — siehe Handbuch, Abschnitt 5.
+  - **apcupsd** (TCP 3551, **Beta**) — liest einen vorhandenen apcupsd (Unraid, pfSense,
+    OPNsense, ein Server mit APC am USB) über seinen Netzwerk-Informationsserver, ohne ihn
+    zu ersetzen. Braucht `NETSERVER on` und ein `NISIP`, das die Appliance zulässt. Nur
+    lesend; der eigene Shutdown von apcupsd (`SHUTTING DOWN`) zählt hier als schwacher Akku.
+    Wo die Wahl frei ist, bleibt NUT der empfohlene Weg.
 - **Web-Wizard** für USVs, Hosts, Schwellwerte und Benachrichtigungen — mit Test-Buttons;
   der USV-Test schlüsselt sein Ergebnis je Objekt auf, sodass fehlende OID bzw.
   NUT-Variable, falsche Zugangsdaten und blockierter Port auf einen Blick unterscheidbar
@@ -527,6 +532,9 @@ snmpsim-command-responder --data-dir=./snmpdata --agent-udpv4-endpoint=127.0.0.1
 # ... oder einen NUT-Server simulieren:
 python -m tests.nutsim --port 3493 --scenario battery   # mains | battery | low | sparse
 
+# ... oder den Netzwerk-Informationsserver eines apcupsd:
+python -m tests.apcupsdsim --port 3551 --scenario battery   # mains | battery | low | shutting | commlost | stale | legacy
+
 PVE_USV_CONFIG=./dev-config.yaml PVE_USV_DB=./dev-events.db python -m app.main
 # UI: http://127.0.0.1:8080
 #   SNMP: Host 127.0.0.1, Port 1161, Community "public"  -> Netzbetrieb (100 %)
@@ -538,6 +546,7 @@ PVE_USV_CONFIG=./dev-config.yaml PVE_USV_DB=./dev-events.db python -m app.main
 #                                    Community "cyberpower"         -> Netzbetrieb, MIB wird CyberPower
 #                                    Community "cyberpower-battery" -> Stromausfall auf der CyberPower-MIB
 #   NUT:  Host 127.0.0.1, Port 3493, USV-Name "ups"
+#   apcupsd: Host 127.0.0.1, Port 3551
 ```
 
 ## Grenzen / Annahmen
@@ -558,12 +567,13 @@ PVE_USV_CONFIG=./dev-config.yaml PVE_USV_DB=./dev-events.db python -m app.main
 - Shutdown-Ziele sind **Proxmox VE und Proxmox Backup Server**. Proxmox Mail Gateway und
   Datacenter Manager sind nicht umgesetzt: beide sprechen ihr eigenes Token-Schema, und
   ungetesteter Support wäre schlechter als keiner.
-- Liest die Standard-RFC-1628-UPS-MIB, die MIBs von APC PowerNet und CyberPower oder die
-  Variablen eines NUT-Servers. Weitere Hersteller-MIBs sind noch nicht umgesetzt — ein Gerät außerhalb
+- Liest die Standard-RFC-1628-UPS-MIB, die MIBs von APC PowerNet und CyberPower, die
+  Variablen eines NUT-Servers oder den Statusbericht eines vorhandenen apcupsd (Beta). Weitere Hersteller-MIBs sind noch nicht umgesetzt — ein Gerät außerhalb
   davon braucht entweder RFC 1628 oder einen NUT-Treiber. Die Appliance selbst spricht kein
   USB/seriell; eine lokal angeschlossene USV wird über einen NUT-Server erreicht.
 - Das NUT-Protokoll ist unverschlüsselt. Es gehört in ein vertrauenswürdiges Netz — oder
-  auf einen `upsd`, der nur auf dem Loopback-Interface derselben Maschine lauscht.
+  auf einen `upsd`, der nur auf dem Loopback-Interface derselben Maschine lauscht. Dasselbe
+  gilt für den Netzwerk-Informationsserver von apcupsd.
 - In der optionalen Docker-Bereitstellung sind In-App-Updates und NTP-/Zeitzonen-Verwaltung
   nicht verfügbar (siehe [Docker](#docker-alternative-bereitstellung)) — alles Weitere ist
   identisch.

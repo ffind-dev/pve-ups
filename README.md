@@ -286,6 +286,11 @@ from Proxmox VE and explain the commands above:
     values (QNAP: UPS name `qnapups`, user `admin`, password `123456`; Synology: UPS name
     and user `ups`, no password) and only answer hosts on their permitted-devices list —
     see the manual, section 5.
+  - **apcupsd** (TCP 3551, **Beta**) — reads an existing apcupsd (Unraid, pfSense,
+    OPNsense, a server with an APC on USB) through its network information server, without
+    replacing it. Needs `NETSERVER on` and a `NISIP` that covers the appliance. Read-only;
+    apcupsd's own shutdown (`SHUTTING DOWN`) counts as a low battery here. Where the choice
+    is free, NUT remains the recommended way.
 - **Web wizard** for UPS devices, hosts, thresholds and notifications — with test buttons;
   the UPS test breaks its result down per object, so a missing OID or NUT variable, wrong
   credentials and a blocked port are told apart at a glance. It also names the trigger
@@ -492,6 +497,9 @@ snmpsim-command-responder --data-dir=./snmpdata --agent-udpv4-endpoint=127.0.0.1
 # ... or simulate a NUT server:
 python -m tests.nutsim --port 3493 --scenario battery   # mains | battery | low | sparse
 
+# ... or an apcupsd network information server:
+python -m tests.apcupsdsim --port 3551 --scenario battery   # mains | battery | low | shutting | commlost | stale | legacy
+
 PVE_USV_CONFIG=./dev-config.yaml PVE_USV_DB=./dev-events.db python -m app.main
 # UI: http://127.0.0.1:8080
 #   SNMP: host 127.0.0.1, port 1161, community "public"  -> mains (100 %)
@@ -503,6 +511,7 @@ PVE_USV_CONFIG=./dev-config.yaml PVE_USV_DB=./dev-events.db python -m app.main
 #                                    community "cyberpower"         -> mains, MIB resolves to CyberPower
 #                                    community "cyberpower-battery" -> outage on the CyberPower MIB
 #   NUT:  host 127.0.0.1, port 3493, UPS name "ups"
+#   apcupsd: host 127.0.0.1, port 3551
 ```
 
 ## Limits / assumptions
@@ -522,13 +531,14 @@ PVE_USV_CONFIG=./dev-config.yaml PVE_USV_DB=./dev-events.db python -m app.main
 - Shutdown targets are **Proxmox VE and Proxmox Backup Server**. Proxmox Mail Gateway and
   Datacenter Manager are not implemented: each speaks its own token scheme, and shipping
   untested support would be worse than none.
-- Reads the standard RFC 1628 UPS MIB, the APC PowerNet and CyberPower MIBs, or a NUT
-  server's variables.
+- Reads the standard RFC 1628 UPS MIB, the APC PowerNet and CyberPower MIBs, a NUT
+  server's variables, or the status report of an existing apcupsd (Beta).
   Other vendor MIBs are not implemented yet — a device outside those needs either RFC 1628
   or a NUT driver. There is no direct USB/serial support in the appliance itself; a locally
   attached UPS is reached through a NUT server.
 - The NUT protocol is unencrypted. Use it inside a trusted network, or point it at an
-  `upsd` listening on the loopback interface of the same machine.
+  `upsd` listening on the loopback interface of the same machine. The same goes for
+  apcupsd's network information server.
 - In the optional Docker deployment, in-app updates and NTP/timezone management are not
   available (see [Docker](#docker-alternative-deployment)) — everything else is identical.
 

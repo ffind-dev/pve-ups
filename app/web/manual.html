@@ -209,7 +209,7 @@
       <div class="card intro">
         <h1>PVE-UPS — User Manual</h1>
         <p class="muted">A lean UPS shutdown appliance for Proxmox VE: it monitors one or
-        more UPS devices — via SNMP or through a NUT server — and, on a power outage, shuts
+        more UPS devices — via SNMP, through a NUT server or from an existing apcupsd — and, on a power outage, shuts
         down the assigned Proxmox hosts in an orderly fashion, without hand-written
         configuration files anywhere. This manual is aimed at technically minded
         administrators who are new to the product.</p>
@@ -226,7 +226,8 @@
           <li>Monitoring of <b>one or more UPS devices</b> — with an SNMP network card
           (standard RFC&nbsp;1628 <i>or</i> a vendor MIB: APC PowerNet, CyberPower,
           <b>SNMP v1/v2c/v3</b>, pure-Python implementation) or through a <b>NUT server</b>,
-          which is how USB and serial UPS devices are read.</li>
+          which is how USB and serial UPS devices are read — or, where one is already in
+          place, from an existing <b>apcupsd</b> (Beta).</li>
           <li>Orderly host shutdown through a <b>Proxmox API token</b> — no root SSH
           required. Targets can be <b>Proxmox VE</b> nodes (privilege
           <code>Sys.PowerMgmt</code>) or a <b>Proxmox Backup Server</b>
@@ -254,18 +255,20 @@
           protected. Standalone hosts and nodes of a cluster both work as targets — every
           host is shut down individually through its own API, and PVE-UPS touches neither
           the HA manager nor quorum.</li>
-          <li>One or more UPS devices, reachable in one of two ways:
+          <li>One or more UPS devices, reachable in one of these ways:
             <ul>
               <li>with an <b>SNMP network card</b> exposing the standard
               <b>RFC 1628 UPS MIB</b> (vendor-independent) or a supported <b>vendor MIB</b> —
               APC PowerNet or CyberPower, which also cover cards without RFC 1628 (see
               <a href="#snmp">section 5</a>), or</li>
               <li>attached by <b>USB or serial cable</b> to a machine that runs a
-              <b>NUT server</b> (<code>upsd</code>) — see section 5.</li>
+              <b>NUT server</b> (<code>upsd</code>) — see section 5, or</li>
+              <li>managed by an existing <b>apcupsd</b> with its network information
+              server switched on (Beta, <a href="#apcupsd">section 5</a>).</li>
             </ul>
           </li>
           <li>Network connectivity between the appliance and the UPS source (read access is
-          enough: UDP 161 for SNMP, TCP 3493 for NUT) and to the API of the protected
+          enough: UDP 161 for SNMP, TCP 3493 for NUT, TCP 3551 for apcupsd) and to the API of the protected
           targets (HTTPS, port 8006 for Proxmox VE, 8007 for Proxmox Backup Server).</li>
         </ul>
         <p>Besides Proxmox VE nodes, a <b>Proxmox Backup Server</b> can be shut down as
@@ -459,9 +462,9 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
 
       <section class="card" id="snmp">
         <h2 class="sec"><span class="n">5</span> UPS sources</h2>
-        <p>Every UPS entry in the wizard has a <b>“Read via”</b> selector. Both sources can
+        <p>Every UPS entry in the wizard has a <b>“Read via”</b> selector. The sources can
         be mixed freely in one instance, and everything after this point — thresholds, host
-        mapping, fail-safe rules — is identical for either.</p>
+        mapping, fail-safe rules — is identical for all of them.</p>
 
         <h3>SNMP (UPS with a network card)</h3>
         <p>In the web interface of the UPS network card (usually under <i>Network → SNMPv1</i>
@@ -595,6 +598,50 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           Otherwise they stay off even when the output comes back.</span>
         </div>
 
+        <h3 id="apcupsd">apcupsd (existing installations) <span class="pill warn">Beta</span></h3>
+        <p>Where a UPS is already managed by <code>apcupsd</code> — the classic daemon for
+        APC devices on a USB or serial cable, the UPS manager built into Unraid, and a
+        package on pfSense and OPNsense — PVE-UPS can read it without replacing it. The
+        network information server (NIS) of apcupsd serves the same report that
+        <code>apcaccess status</code> prints, over TCP&nbsp;3551. Only the <b>host</b> is
+        needed; NIS has no user or password.</p>
+        <p>On the apcupsd machine, in <code>/etc/apcupsd/apcupsd.conf</code>, then restart
+        apcupsd:</p>
+<pre><code>NETSERVER on
+NISIP 0.0.0.0      # or the address of the interface the appliance reaches
+NISPORT 3551</code></pre>
+        <p>Many installations ship with <code>NISIP 127.0.0.1</code>, which serves the local
+        machine only — the test then reports that nothing answers.</p>
+        <ul>
+          <li><b>Read-only:</b> NIS cannot send anything to the UPS, so the
+          <a href="#nut-poweroff">UPS power-off</a> is not available for apcupsd.</li>
+          <li><b>apcupsd shuts its own machine down</b> (its <code>BATTERYLEVEL</code>,
+          <code>MINUTES</code> or <code>TIMEOUT</code> was reached): its status then reads
+          <code>SHUTTING DOWN</code>. PVE-UPS treats that as <b>on battery with a low
+          battery</b> — the hosts this UPS feeds are shut down at once, whatever thresholds
+          are set here.</li>
+          <li><b>apcupsd loses the UPS</b> (<code>COMMLOST</code>), or its readings are more
+          than three minutes old: the UPS counts as unreachable — an alarm, never a shutdown,
+          and a running battery countdown keeps running (<a href="#ausloeser">section 7</a>).</li>
+        </ul>
+        <div class="callout warn">
+          <span><b>apcupsd does not wait for this appliance.</b> Once it decides to shut
+          down, it takes its machine down and on most installations then switches the UPS
+          output off — whether or not the Proxmox hosts are down yet. Set apcupsd's own
+          thresholds to fire <b>later</b> than the ones configured here (a lower
+          <code>BATTERYLEVEL</code> and <code>MINUTES</code>, <code>TIMEOUT 0</code>), so
+          PVE-UPS has the hosts down first. If apcupsd runs on a host that PVE-UPS shuts
+          down, the advice for NUT applies: make it “This host” or give it the highest
+          order.</span>
+        </div>
+        <div class="callout info">
+          <span><b>Beta:</b> new, and tested against apcupsd 3.14.14, but not yet on many
+          installations. Where you can choose, <b>NUT</b> remains the recommended way: it
+          reads the same APC devices (driver <code>usbhid-ups</code>), and its
+          <code>apcupsd-ups</code> driver can even read an existing apcupsd. NIS is
+          unencrypted; use it inside a trusted network.</span>
+        </div>
+
         <h3>Power in watts</h3>
         <p>The dashboard and the history show a UPS&rsquo;s output power in watts where
         it is known. A NUT driver that publishes <code>ups.realpower</code> delivers the
@@ -612,9 +659,11 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
         look identical:</p>
         <ul>
           <li><b>Nothing answers</b> (every line an error): address, port or credentials are
-          wrong, or a firewall blocks UDP&nbsp;161 (SNMP) / TCP&nbsp;3493 (NUT). For NUT,
-          also check that upsd's <code>LISTEN</code> directive covers this host — by default
-          it only listens on localhost.</li>
+          wrong, or a firewall blocks UDP&nbsp;161 (SNMP) / TCP&nbsp;3493 (NUT) /
+          TCP&nbsp;3551 (apcupsd). For NUT, also check that upsd's <code>LISTEN</code>
+          directive covers this host — by default it only listens on localhost; for apcupsd,
+          that <code>NETSERVER</code> is on and <code>NISIP</code> is not
+          <code>127.0.0.1</code>.</li>
           <li><b>Some objects answer, others say <code>noSuchObject</code> /
           <code>noSuchInstance</code></b> (SNMP) or <b>“not provided by this driver”</b>
           (NUT): the device simply does not publish those values. Whenever that affects a
@@ -637,7 +686,13 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           MIB being used, not to the one that lost.</li>
           <li><b>“stale data”</b> (NUT): upsd answers, but its driver has lost contact with
           the UPS. The values it still serves are old, so PVE-UPS treats the UPS as
-          unreachable — an alarm, never a shutdown. Restart the NUT driver on that machine.</li>
+          unreachable — an alarm, never a shutdown. Restart the NUT driver on that machine.
+          With <b>apcupsd</b> the same label means apcupsd reports <code>COMMLOST</code> or
+          has not refreshed its readings for more than three minutes; check its cable or
+          driver.</li>
+          <li><b>“apcupsd is shutting its own machine down”</b> (apcupsd): its status is
+          <code>SHUTTING DOWN</code>. Not a fault — PVE-UPS treats it as a low battery, so
+          the hosts this UPS feeds are due for shutdown (<a href="#apcupsd">see above</a>).</li>
           <li><b>The power source object is missing or reports “unknown”</b>: the device
           answers and other values arrive, but the one object that says whether it runs on
           mains or on battery (<code>upsOutputSource</code>, on APC
@@ -1295,6 +1350,8 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
             <tr><td>Contact lost after an already fired trigger</td><td>trigger stays latched (no downgrade)</td></tr>
             <tr><td>Pure loss of contact with the opt-in active</td><td>shutdown once the threshold expires</td></tr>
             <tr><td>NUT server answers with stale data</td><td>counts as unreachable (alarm), never as “on mains”</td></tr>
+            <tr><td>apcupsd reports <code>COMMLOST</code> or readings older than 3&nbsp;min</td><td>counts as unreachable (alarm), never as “on mains”</td></tr>
+            <tr><td>apcupsd reports <code>SHUTTING DOWN</code></td><td>low battery: the hosts it feeds are shut down at once</td></tr>
             <tr><td>UPS answers but reports no usable power source</td><td>counts as unreachable (alarm), never as “on mains”</td></tr>
             <tr><td>Dry-run active</td><td>trigger is detected + logged, nothing is shut down</td></tr>
             <tr><td>UPS power-off on (NUT), every host it feeds is down</td><td>the UPS cuts
@@ -1785,6 +1842,12 @@ systemctl start pve-usv-agent.service</code></pre>
         upsd is most likely listening on localhost only — its <code>LISTEN</code> directive
         has to cover the interface the appliance connects to, and TCP&nbsp;3493 must be
         open.</p>
+        <h3>apcupsd: nothing answers</h3>
+        <p>apcupsd has to run with <code>NETSERVER on</code>, and <code>NISIP</code> has to
+        cover the interface the appliance connects to — many installations ship with
+        <code>127.0.0.1</code>, which only serves the machine itself. Restart apcupsd after
+        changing it; <code>apcaccess status &lt;host&gt;:3551</code> from another machine
+        shows whether it works. TCP&nbsp;3551 must be open.</p>
         <h3>SNMPv3 with encryption fails</h3>
         <p>If an authPriv user reports <i>“Ciphering services not available”</i> or the test
         points at missing encryption, the appliance is missing the Python package
@@ -1823,8 +1886,8 @@ systemctl start pve-usv-agent.service</code></pre>
             <tr id="ev-1004"><td><b>1004</b></td><td>On-battery timer restored after a restart<br><span class="pill warn">warning</span></td><td>After a restart the appliance found an on-battery timer from before. It continues only once this UPS answers a poll again; nothing read from the state file shuts anything down on its own.</td></tr>
             <tr id="ev-1010"><td><b>1010</b></td><td>Network connection to the UPS lost<br><span class="pill warn">warning</span></td><td>One poll of the UPS went unanswered. Logged quietly: a single lost packet is no outage. Repeated losses raise 1012.</td></tr>
             <tr id="ev-1011"><td><b>1011</b></td><td>Network connection to the UPS restored<br><span class="pill ">info</span></td><td>The UPS answers again after a loss of connection. Notified only when the loss had been reported.</td></tr>
-            <tr id="ev-1012"><td><b>1012</b></td><td>UPS unreachable<br><span class="pill warn">warning</span></td><td>The UPS has not answered for the configured number of polls. Fail-safe: this is an alarm, not a shutdown. Check the network path, the address and the SNMP community or NUT login (UPS test button).</td></tr>
-            <tr id="ev-1013"><td><b>1013</b></td><td>UPS answers, but cannot be read<br><span class="pill warn">warning</span></td><td>The UPS answers, but without a usable reading — for example missing OIDs or a NUT driver without data. Treated as unreachable, and never as a reason to shut down. Use the UPS test button to see what it delivers; try another MIB profile.</td></tr>
+            <tr id="ev-1012"><td><b>1012</b></td><td>UPS unreachable<br><span class="pill warn">warning</span></td><td>The UPS has not answered for the configured number of polls. Fail-safe: this is an alarm, not a shutdown. Check the network path, the address and the SNMP community, the NUT login or apcupsd's NISIP (UPS test button).</td></tr>
+            <tr id="ev-1013"><td><b>1013</b></td><td>UPS answers, but cannot be read<br><span class="pill warn">warning</span></td><td>The UPS answers, but without a usable reading — for example missing OIDs, a NUT driver without data or an apcupsd that has lost the UPS. Treated as unreachable, and never as a reason to shut down. Use the UPS test button to see what it delivers; try another MIB profile.</td></tr>
             <tr id="ev-1014"><td><b>1014</b></td><td>UPS unreachable — trigger stays latched<br><span class="pill warn">warning</span></td><td>The UPS became unreachable after its trigger had already fired. The trigger stays set; the shutdown continues.</td></tr>
             <tr id="ev-1015"><td><b>1015</b></td><td>UPS unreachable — restored countdown on hold<br><span class="pill warn">warning</span></td><td>The UPS is unreachable right after a restart that restored an on-battery timer. Nothing is shut down on the strength of the old timer until a poll confirms the outage is still going.</td></tr>
             <tr id="ev-1016"><td><b>1016</b></td><td>UPS unreachable — countdown continues<br><span class="pill warn">warning</span></td><td>The UPS became unreachable during a confirmed outage. With “Continue the shutdown on loss” the on-battery countdown keeps running on the local clock and fires when it expires.</td></tr>

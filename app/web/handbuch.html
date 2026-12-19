@@ -209,7 +209,7 @@
       <div class="card intro">
         <h1>PVE-UPS — Benutzerhandbuch</h1>
         <p class="muted">Eine schlanke USV-Shutdown-Appliance für Proxmox VE: Sie überwacht
-        eine oder mehrere USVs — per SNMP oder über einen NUT-Server — und fährt bei
+        eine oder mehrere USVs — per SNMP, über einen NUT-Server oder aus einem vorhandenen apcupsd — und fährt bei
         Stromausfall die zugeordneten Proxmox-Hosts geordnet herunter, ohne irgendwo von
         Hand gepflegte Konfigurationsdateien. Dieses Handbuch richtet sich an technisch
         versierte Administratoren, die das Produkt noch nicht kennen.</p>
@@ -227,7 +227,8 @@
           (Standard RFC&nbsp;1628 <i>oder</i> Hersteller-MIB: APC PowerNet, CyberPower,
           <b>SNMP v1/v2c/v3</b>, reine Python-Implementierung) oder über einen
           <b>NUT-Server</b>, worüber USB- und seriell angeschlossene USVs gelesen
-          werden.</li>
+          werden — oder, wo schon einer läuft, aus einem vorhandenen <b>apcupsd</b>
+          (Beta).</li>
           <li>Geordneter Shutdown der Hosts über ein <b>Proxmox API-Token</b> — kein
           Root-SSH nötig. Ziel können <b>Proxmox-VE</b>-Knoten (Recht
           <code>Sys.PowerMgmt</code>) oder ein <b>Proxmox Backup Server</b>
@@ -255,18 +256,20 @@
           der zu schützenden Hosts. Standalone-Hosts und Knoten eines Clusters funktionieren
           gleichermaßen als Ziel — jeder Host wird einzeln über seine eigene API
           heruntergefahren, und PVE-UPS fasst weder HA-Manager noch Quorum an.</li>
-          <li>Eine oder mehrere USVs, auf eine von zwei Arten erreichbar:
+          <li>Eine oder mehrere USVs, auf eine dieser Arten erreichbar:
             <ul>
               <li>mit <b>SNMP-Netzwerkkarte</b>, die die Standard-<b>RFC-1628-UPS-MIB</b>
               (herstellerunabhängig) oder eine unterstützte <b>Hersteller-MIB</b>
               bereitstellt — APC PowerNet oder CyberPower, womit auch Karten ohne RFC 1628
               erfasst sind (siehe <a href="#snmp">Abschnitt 5</a>), oder</li>
               <li>per <b>USB- oder seriellem Kabel</b> an einer Maschine, auf der ein
-              <b>NUT-Server</b> (<code>upsd</code>) läuft — siehe Abschnitt 5.</li>
+              <b>NUT-Server</b> (<code>upsd</code>) läuft — siehe Abschnitt 5, oder</li>
+              <li>verwaltet von einem vorhandenen <b>apcupsd</b> mit eingeschaltetem
+              Netzwerk-Informationsserver (Beta, <a href="#apcupsd">Abschnitt 5</a>).</li>
             </ul>
           </li>
           <li>Netzwerkverbindung zwischen Appliance und USV-Quelle (Lesezugriff genügt:
-          UDP 161 bei SNMP, TCP 3493 bei NUT) sowie zur API der zu schützenden Ziele
+          UDP 161 bei SNMP, TCP 3493 bei NUT, TCP 3551 bei apcupsd) sowie zur API der zu schützenden Ziele
           (HTTPS, Port 8006 bei Proxmox VE, 8007 beim Proxmox Backup Server).</li>
         </ul>
         <p>Neben Proxmox-VE-Knoten lässt sich auch ein <b>Proxmox Backup Server</b>
@@ -468,9 +471,9 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
 
       <section class="card" id="snmp">
         <h2 class="sec"><span class="n">5</span> USV-Quellen</h2>
-        <p>Jeder USV-Eintrag im Wizard hat eine Auswahl <b>„Gelesen über"</b>. Beide Quellen
+        <p>Jeder USV-Eintrag im Wizard hat eine Auswahl <b>„Gelesen über"</b>. Die Quellen
         lassen sich in einer Instanz frei mischen, und alles Weitere — Schwellwerte,
-        Host-Zuordnung, Fail-safe-Regeln — ist für beide identisch.</p>
+        Host-Zuordnung, Fail-safe-Regeln — ist für alle identisch.</p>
 
         <h3>SNMP (USV mit Netzwerkkarte)</h3>
         <p>In der Weboberfläche der USV-Netzwerkkarte (meist unter <i>Network → SNMPv1</i>
@@ -612,6 +615,53 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           Stromausfall</b> stehen. Sonst bleiben sie aus, auch wenn der Ausgang zurückkommt.</span>
         </div>
 
+        <h3 id="apcupsd">apcupsd (vorhandene Installationen) <span class="pill warn">Beta</span></h3>
+        <p>Wird eine USV schon von <code>apcupsd</code> verwaltet — dem klassischen Dienst
+        für APC-Geräte am USB- oder seriellen Kabel, der eingebauten USV-Verwaltung von
+        Unraid und einem Paket unter pfSense und OPNsense —, kann PVE-UPS sie lesen, ohne
+        apcupsd zu ersetzen. Der Netzwerk-Informationsserver (NIS) von apcupsd liefert über
+        TCP&nbsp;3551 denselben Bericht, den <code>apcaccess status</code> ausgibt. Nötig
+        ist nur der <b>Host</b>; NIS kennt weder Benutzer noch Passwort.</p>
+        <p>Auf der apcupsd-Maschine in <code>/etc/apcupsd/apcupsd.conf</code>, danach
+        apcupsd neu starten:</p>
+<pre><code>NETSERVER on
+NISIP 0.0.0.0      # oder die Adresse der Schnittstelle, die die Appliance erreicht
+NISPORT 3551</code></pre>
+        <p>Viele Installationen kommen mit <code>NISIP 127.0.0.1</code>, das nur den eigenen
+        Rechner bedient — der Test meldet dann, dass nichts antwortet.</p>
+        <ul>
+          <li><b>Nur lesend:</b> Über NIS lässt sich nichts an die USV senden, das
+          <a href="#nut-poweroff">Abschalten des USV-Ausgangs</a> gibt es für apcupsd
+          deshalb nicht.</li>
+          <li><b>apcupsd fährt seinen eigenen Rechner herunter</b> (seine Schwelle
+          <code>BATTERYLEVEL</code>, <code>MINUTES</code> oder <code>TIMEOUT</code> ist
+          erreicht): Sein Status lautet dann <code>SHUTTING DOWN</code>. PVE-UPS wertet das
+          als <b>Akkubetrieb mit schwachem Akku</b> — die von dieser USV versorgten Hosts
+          werden sofort heruntergefahren, unabhängig von den hier eingestellten Schwellen.</li>
+          <li><b>apcupsd verliert die USV</b> (<code>COMMLOST</code>) oder seine Werte sind
+          älter als drei Minuten: Die USV gilt als nicht erreichbar — Alarm, nie ein
+          Shutdown, und ein laufender Akku-Countdown läuft weiter
+          (<a href="#ausloeser">Abschnitt 7</a>).</li>
+        </ul>
+        <div class="callout warn">
+          <span><b>apcupsd wartet nicht auf diese Appliance.</b> Hat es sich zum Shutdown
+          entschieden, fährt es seinen Rechner herunter und schaltet bei den meisten
+          Installationen danach den USV-Ausgang ab — egal, ob die Proxmox-Hosts schon aus
+          sind. Die eigenen Schwellen von apcupsd deshalb so setzen, dass sie <b>später</b>
+          greifen als die hier eingestellten (niedrigere <code>BATTERYLEVEL</code> und
+          <code>MINUTES</code>, <code>TIMEOUT 0</code>), damit PVE-UPS die Hosts zuerst
+          herunterfährt. Läuft apcupsd auf einem Host, den PVE-UPS herunterfährt, gilt der
+          Rat wie bei NUT: ihn als „Dieser Host" markieren oder ihm die höchste Reihenfolge
+          geben.</span>
+        </div>
+        <div class="callout info">
+          <span><b>Beta:</b> neu und gegen apcupsd 3.14.14 getestet, aber noch auf wenigen
+          Installationen im Einsatz. Wo du die Wahl hast, bleibt <b>NUT</b> der empfohlene
+          Weg: Es liest dieselben APC-Geräte (Treiber <code>usbhid-ups</code>), und sein
+          Treiber <code>apcupsd-ups</code> kann sogar einen vorhandenen apcupsd auslesen. NIS
+          ist unverschlüsselt; nur in einem vertrauenswürdigen Netz verwenden.</span>
+        </div>
+
         <h3>Leistung in Watt</h3>
         <p>Dashboard und Verlauf zeigen die Ausgangsleistung einer USV in Watt, wo sie
         bekannt ist. Ein NUT-Treiber, der <code>ups.realpower</code> veröffentlicht, liefert
@@ -629,10 +679,11 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
         die sonst gleich aussehen:</p>
         <ul>
           <li><b>Nichts antwortet</b> (jede Zeile ein Fehler): Adresse, Port oder
-          Zugangsdaten stimmen nicht, oder eine Firewall blockiert UDP&nbsp;161 (SNMP) bzw.
-          TCP&nbsp;3493 (NUT). Bei NUT zusätzlich prüfen, ob die <code>LISTEN</code>-Direktive
-          von upsd diesen Host überhaupt umfasst — standardmäßig lauscht er nur auf
-          localhost.</li>
+          Zugangsdaten stimmen nicht, oder eine Firewall blockiert UDP&nbsp;161 (SNMP),
+          TCP&nbsp;3493 (NUT) bzw. TCP&nbsp;3551 (apcupsd). Bei NUT zusätzlich prüfen, ob die
+          <code>LISTEN</code>-Direktive von upsd diesen Host überhaupt umfasst —
+          standardmäßig lauscht er nur auf localhost; bei apcupsd, ob <code>NETSERVER</code>
+          eingeschaltet ist und <code>NISIP</code> nicht auf <code>127.0.0.1</code> steht.</li>
           <li><b>Manche Objekte antworten, andere melden <code>noSuchObject</code> /
           <code>noSuchInstance</code></b> (SNMP) bzw. <b>„von diesem Treiber nicht
           geliefert"</b> (NUT): Das Gerät veröffentlicht diese Werte schlicht nicht. Sobald
@@ -658,7 +709,13 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           <li><b>„veraltete Daten"</b> (NUT): upsd antwortet, aber sein Treiber hat den
           Kontakt zur USV verloren. Die noch gelieferten Werte sind alt, deshalb gilt die USV
           als nicht erreichbar — Alarm, nie ein Shutdown. Den NUT-Treiber auf der Maschine
-          neu starten.</li>
+          neu starten. Bei <b>apcupsd</b> bedeutet dieselbe Angabe, dass apcupsd
+          <code>COMMLOST</code> meldet oder seine Werte seit mehr als drei Minuten nicht
+          erneuert hat; Kabel bzw. Treiber prüfen.</li>
+          <li><b>„apcupsd fährt seinen eigenen Rechner herunter"</b> (apcupsd): Sein Status
+          ist <code>SHUTTING DOWN</code>. Kein Fehler — PVE-UPS wertet es als schwachen
+          Akku, die von dieser USV versorgten Hosts sind also zum Herunterfahren fällig
+          (<a href="#apcupsd">siehe oben</a>).</li>
           <li><b>Das Objekt für die Stromquelle fehlt oder meldet „unknown"</b>: Das Gerät
           antwortet, andere Werte kommen an, aber genau das Objekt, das sagt, ob es am Netz
           oder auf Akku läuft (<code>upsOutputSource</code>, bei APC
@@ -1372,6 +1429,8 @@ pveum role add UpsCluster -privs "Sys.Audit Sys.Console Sys.Modify VM.Audit VM.P
             <tr><td>Kontaktverlust nach bereits ausgelöstem Trigger</td><td>Auslösung bleibt bestehen (keine Rückstufung)</td></tr>
             <tr><td>Reiner Kontaktverlust mit aktivem Opt-in</td><td>Shutdown nach Ablauf der Schwelle</td></tr>
             <tr><td>NUT-Server liefert veraltete Daten</td><td>gilt als nicht erreichbar (Alarm), nie als „Netzbetrieb"</td></tr>
+            <tr><td>apcupsd meldet <code>COMMLOST</code> oder Werte älter als 3&nbsp;min</td><td>gilt als nicht erreichbar (Alarm), nie als „Netzbetrieb"</td></tr>
+            <tr><td>apcupsd meldet <code>SHUTTING DOWN</code></td><td>schwacher Akku: die versorgten Hosts werden sofort heruntergefahren</td></tr>
             <tr><td>USV antwortet, meldet aber keine brauchbare Stromquelle</td><td>gilt als nicht erreichbar (Alarm), nie als „Netzbetrieb"</td></tr>
             <tr><td>Dry-Run aktiv</td><td>Auslöser wird erkannt + protokolliert, nichts wird heruntergefahren</td></tr>
             <tr><td>USV-Ausgang abschalten an (NUT), jeder versorgte Host ist aus</td><td>die
@@ -1900,6 +1959,12 @@ systemctl start pve-usv-agent.service</code></pre>
         gar nichts, lauscht upsd meist nur auf localhost — seine <code>LISTEN</code>-Direktive
         muss die Schnittstelle abdecken, über die die Appliance verbindet, und TCP&nbsp;3493
         muss offen sein.</p>
+        <h3>apcupsd: gar keine Antwort</h3>
+        <p>apcupsd muss mit <code>NETSERVER on</code> laufen, und <code>NISIP</code> muss die
+        Schnittstelle abdecken, über die die Appliance verbindet — viele Installationen
+        kommen mit <code>127.0.0.1</code>, das nur den eigenen Rechner bedient. Danach
+        apcupsd neu starten; <code>apcaccess status &lt;host&gt;:3551</code> von einem
+        anderen Rechner zeigt, ob es klappt. TCP&nbsp;3551 muss offen sein.</p>
         <h3>SNMPv3 mit Verschlüsselung schlägt fehl</h3>
         <p>Meldet ein authPriv-Benutzer <i>„Ciphering services not available"</i> oder weist
         der Test auf fehlende Verschlüsselung hin, fehlt der Appliance das Python-Paket
@@ -1940,8 +2005,8 @@ systemctl start pve-usv-agent.service</code></pre>
             <tr id="ev-1004"><td><b>1004</b></td><td>Akku-Timer nach Neustart wiederhergestellt<br><span class="pill warn">Warnung</span></td><td>Nach einem Neustart fand die Appliance einen Akku-Timer von vorher. Er läuft erst weiter, wenn diese USV wieder auf eine Abfrage antwortet; aus der Statusdatei allein wird nichts heruntergefahren.</td></tr>
             <tr id="ev-1010"><td><b>1010</b></td><td>Netzwerkverbindung zur USV verloren<br><span class="pill warn">Warnung</span></td><td>Eine Abfrage der USV blieb unbeantwortet. Nur protokolliert: Ein einzelnes verlorenes Paket ist kein Ausfall. Wiederholte Verluste lösen 1012 aus.</td></tr>
             <tr id="ev-1011"><td><b>1011</b></td><td>Netzwerkverbindung zur USV wieder da<br><span class="pill ">Info</span></td><td>Die USV antwortet nach einem Verbindungsverlust wieder. Benachrichtigt wird nur, wenn der Verlust gemeldet worden war.</td></tr>
-            <tr id="ev-1012"><td><b>1012</b></td><td>USV nicht erreichbar<br><span class="pill warn">Warnung</span></td><td>Die USV antwortet seit der eingestellten Zahl an Abfragen nicht. Fail-safe: ein Alarm, kein Shutdown. Netzwerkweg, Adresse und SNMP-Community bzw. NUT-Login prüfen (Test-Knopf der USV).</td></tr>
-            <tr id="ev-1013"><td><b>1013</b></td><td>USV antwortet, ist aber nicht lesbar<br><span class="pill warn">Warnung</span></td><td>Die USV antwortet, aber ohne verwertbare Werte — etwa fehlende OIDs oder ein NUT-Treiber ohne Daten. Gilt als nicht erreichbar und nie als Grund zum Herunterfahren. Mit dem Test-Knopf der USV prüfen, was sie liefert; ein anderes MIB-Profil versuchen.</td></tr>
+            <tr id="ev-1012"><td><b>1012</b></td><td>USV nicht erreichbar<br><span class="pill warn">Warnung</span></td><td>Die USV antwortet seit der eingestellten Zahl an Abfragen nicht. Fail-safe: ein Alarm, kein Shutdown. Netzwerkweg, Adresse und SNMP-Community, NUT-Login bzw. NISIP von apcupsd prüfen (Test-Knopf der USV).</td></tr>
+            <tr id="ev-1013"><td><b>1013</b></td><td>USV antwortet, ist aber nicht lesbar<br><span class="pill warn">Warnung</span></td><td>Die USV antwortet, aber ohne verwertbare Werte — etwa fehlende OIDs, ein NUT-Treiber ohne Daten oder ein apcupsd, der die USV verloren hat. Gilt als nicht erreichbar und nie als Grund zum Herunterfahren. Mit dem Test-Knopf der USV prüfen, was sie liefert; ein anderes MIB-Profil versuchen.</td></tr>
             <tr id="ev-1014"><td><b>1014</b></td><td>USV nicht erreichbar — Auslöser bleibt gesetzt<br><span class="pill warn">Warnung</span></td><td>Die USV wurde unerreichbar, nachdem ihr Auslöser schon angesprochen hatte. Der Auslöser bleibt gesetzt; der Shutdown läuft weiter.</td></tr>
             <tr id="ev-1015"><td><b>1015</b></td><td>USV nicht erreichbar — wiederhergestellter Countdown pausiert<br><span class="pill warn">Warnung</span></td><td>Die USV ist direkt nach einem Neustart nicht erreichbar, der einen Akku-Timer wiederhergestellt hat. Aufgrund des alten Timers wird nichts heruntergefahren, bis eine Abfrage den Ausfall bestätigt.</td></tr>
             <tr id="ev-1016"><td><b>1016</b></td><td>USV nicht erreichbar — Countdown läuft weiter<br><span class="pill warn">Warnung</span></td><td>Die USV wurde während eines bestätigten Ausfalls unerreichbar. Mit „Shutdown bei Verlust fortsetzen“ läuft der Akku-Countdown auf der lokalen Uhr weiter und löst bei Ablauf aus.</td></tr>
