@@ -1,0 +1,86 @@
+# Shape of 4.6: every source type, NUT power-off, sites, history, e-mail, a disabled
+# host, a shared API URL, nominal power, NTP and time zone.
+configured: true
+dry_run: false
+ups:
+  - id: snmp1
+    name: SNMP
+    type: snmp
+    host: 10.0.0.9
+    community: pub
+    mib: cyberpower
+    nominal_power_w: 900
+  - id: nut1
+    name: NUT
+    type: nut
+    host: 10.0.0.30
+    ups_name: eaton
+    username: upsmon
+    password: nut-pass
+    power_off: {enabled: true, command: shutdown.return, delay_s: 300}
+  - id: apc1
+    name: apcupsd
+    type: apcupsd
+    host: 10.0.0.31
+    port: 3551
+hosts:
+  - id: room-a-1
+    type: pve
+    name: pve-a1
+    api_url: https://10.0.0.11:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-a1
+    verify_tls: true
+    cluster: true
+    cluster_site: Room A
+    cluster_guest_stop: true
+    ups_ids: [snmp1]
+  - id: room-b-1
+    type: pve
+    name: pve-b1
+    api_url: https://10.0.0.21:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-b1
+    cluster: true
+    cluster_site: Room B
+    ups_ids: [nut1]
+  - id: shared-1
+    type: pve
+    name: pve-c1
+    api_url: https://10.0.0.40:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-c1
+    ups_ids: [apc1]
+    order: 2
+  - id: shared-2
+    type: pve
+    name: pve-c2
+    api_url: https://10.0.0.40:8006/
+    token_id: ups@pve!shutdown
+    token_secret: tok-c2
+    ups_ids: [apc1]
+    order: 2
+  - id: pbs-old
+    type: pbs
+    name: pbs
+    api_url: https://10.0.0.50:8007
+    token_id: ups@pbs!shutdown
+    token_secret: tok-pbs
+    enabled: false
+appliance: {self_external: true}
+history: {enabled: true, retention_days: 90}
+notifications:
+  email:
+    - id: mail1
+      name: Ops
+      host: smtp.example.invalid
+      port: 587
+      tls: starttls
+      username: ops
+      password: mail-pass
+      sender: ups@example.invalid
+      recipients: [ops@example.invalid]
+ntp_server: pool.ntp.org
+timezone: Europe/Berlin
+selftest_log_ok: false
+session_secret: "3333333333333333333333333333333333333333333333333333333333333333"

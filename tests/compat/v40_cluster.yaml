@@ -1,0 +1,54 @@
+# Shape of 4.0-4.3: ids, cluster preparation, appliance block, webhook list.
+configured: true
+dry_run: false
+ups:
+  - {id: ups1, name: Main, type: snmp, host: 10.0.0.9, community: c0mm, mib: apc}
+hosts:
+  - id: pve01
+    type: pve
+    name: pve01
+    api_url: https://10.0.0.11:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-a
+    cluster: true
+    cluster_ceph: true
+    cluster_ha_disarm: true
+    cluster_shutdown_all: true
+    ups_ids: [ups1]
+  - id: pve02
+    type: pve
+    name: pve02
+    api_url: https://10.0.0.12:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-b
+    cluster: true
+    cluster_ceph: true
+    ups_ids: [ups1]
+  - id: pve03
+    type: pve
+    name: pve03
+    api_url: https://10.0.0.13:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-c
+    cluster: true
+    cluster_ceph: true
+    this_host: true
+    ups_ids: [ups1]
+appliance:
+  self_vmid: 105
+  self_node: pve03
+thresholds:
+  cluster_prep_timeout_s: 120
+  cluster_abort_on_prep_failure: true
+notifications:
+  webhooks:
+    - id: teams
+      name: Teams
+      url: https://hooks.example.invalid/teams
+      format: teams
+      min_severity: warning
+      auth_header_name: Authorization
+      auth_header_value: Bearer xyz
+selftest_hour: 7
+selftest_interval_min: 360
+session_secret: "2222222222222222222222222222222222222222222222222222222222222222"

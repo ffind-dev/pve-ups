@@ -1,0 +1,239 @@
+{
+  "appliance": {
+    "self_external": true,
+    "self_node": "",
+    "self_vmid": null
+  },
+  "configured": true,
+  "dry_run": false,
+  "history": {
+    "enabled": true,
+    "retention_days": 90
+  },
+  "hosts": [
+    {
+      "api_url": "https://10.0.0.11:8006",
+      "cluster": true,
+      "cluster_ceph": false,
+      "cluster_guest_stop": true,
+      "cluster_ha_disarm": true,
+      "cluster_shutdown_all": true,
+      "cluster_site": "Room A",
+      "enabled": true,
+      "id": "room-a-1",
+      "method": "api_token",
+      "name": "pve-a1",
+      "order": 0,
+      "this_host": false,
+      "token_id": "ups@pve!shutdown",
+      "token_secret": "tok-a1",
+      "type": "pve",
+      "ups_ids": [
+        "snmp1"
+      ],
+      "ups_policy": "all",
+      "verify_tls": true
+    },
+    {
+      "api_url": "https://10.0.0.21:8006",
+      "cluster": true,
+      "cluster_ceph": false,
+      "cluster_guest_stop": false,
+      "cluster_ha_disarm": true,
+      "cluster_shutdown_all": true,
+      "cluster_site": "Room B",
+      "enabled": true,
+      "id": "room-b-1",
+      "method": "api_token",
+      "name": "pve-b1",
+      "order": 0,
+      "this_host": false,
+      "token_id": "ups@pve!shutdown",
+      "token_secret": "tok-b1",
+      "type": "pve",
+      "ups_ids": [
+        "nut1"
+      ],
+      "ups_policy": "all",
+      "verify_tls": false
+    },
+    {
+      "api_url": "https://10.0.0.40:8006",
+      "cluster": false,
+      "cluster_ceph": false,
+      "cluster_guest_stop": false,
+      "cluster_ha_disarm": true,
+      "cluster_shutdown_all": true,
+      "cluster_site": "",
+      "enabled": true,
+      "id": "shared-1",
+      "method": "api_token",
+      "name": "pve-c1",
+      "order": 2,
+      "this_host": false,
+      "token_id": "ups@pve!shutdown",
+      "token_secret": "tok-c1",
+      "type": "pve",
+      "ups_ids": [
+        "apc1"
+      ],
+      "ups_policy": "all",
+      "verify_tls": false
+    },
+    {
+      "api_url": "https://10.0.0.40:8006/",
+      "cluster": false,
+      "cluster_ceph": false,
+      "cluster_guest_stop": false,
+      "cluster_ha_disarm": true,
+      "cluster_shutdown_all": true,
+      "cluster_site": "",
+      "enabled": true,
+      "id": "shared-2",
+      "method": "api_token",
+      "name": "pve-c2",
+      "order": 2,
+      "this_host": false,
+      "token_id": "ups@pve!shutdown",
+      "token_secret": "tok-c2",
+      "type": "pve",
+      "ups_ids": [
+        "apc1"
+      ],
+      "ups_policy": "all",
+      "verify_tls": false
+    },
+    {
+      "api_url": "https://10.0.0.50:8007",
+      "enabled": false,
+      "id": "pbs-old",
+      "method": "api_token",
+      "name": "pbs",
+      "order": 0,
+      "this_host": false,
+      "token_id": "ups@pbs!shutdown",
+      "token_secret": "tok-pbs",
+      "type": "pbs",
+      "ups_ids": [],
+      "ups_policy": "all",
+      "verify_tls": false
+    }
+  ],
+  "notifications": {
+    "email": [
+      {
+        "config_hints": true,
+        "enabled": false,
+        "host": "smtp.example.invalid",
+        "id": "mail1",
+        "min_severity": "warning",
+        "name": "Ops",
+        "password": "mail-pass",
+        "port": 587,
+        "recipients": [
+          "ops@example.invalid"
+        ],
+        "sender": "ups@example.invalid",
+        "tls": "starttls",
+        "username": "ops",
+        "verify_tls": true
+      }
+    ],
+    "webhooks": []
+  },
+  "ntp_server": "pool.ntp.org",
+  "selftest_enabled": true,
+  "selftest_hour": 9,
+  "selftest_interval_min": 1440,
+  "selftest_log_ok": false,
+  "session_secret": "3333333333333333333333333333333333333333333333333333333333333333",
+  "thresholds": {
+    "charge_below_percent": 30,
+    "cluster_abort_on_prep_failure": false,
+    "cluster_guest_force_after_s": 120,
+    "cluster_guest_shutdown_timeout_s": 300,
+    "cluster_prep_timeout_s": 60,
+    "comm_loss_shutdown_after_min": null,
+    "host_shutdown_timeout_s": 60,
+    "keep_shutdown_on_comm_loss": true,
+    "on_battery_low": true,
+    "on_battery_seconds": 600,
+    "poll_interval_battery_s": 8,
+    "poll_interval_normal_s": 30,
+    "rearm_after_mains_min": 5,
+    "runtime_below_minutes": 10,
+    "unreachable_alarm_after_polls": 3
+  },
+  "timezone": "Europe/Berlin",
+  "ui_password_hash": "",
+  "ups": [
+    {
+      "community": "pub",
+      "host": "10.0.0.9",
+      "id": "snmp1",
+      "mib": "cyberpower",
+      "name": "SNMP",
+      "nominal_power_w": 900,
+      "overrides": {
+        "charge_below_percent": null,
+        "comm_loss_shutdown_after_min": null,
+        "keep_shutdown_on_comm_loss": null,
+        "on_battery_low": null,
+        "on_battery_seconds": null,
+        "runtime_below_minutes": null
+      },
+      "port": 161,
+      "retries": 1,
+      "timeout_s": 3.0,
+      "type": "snmp",
+      "v3_auth_pass": "",
+      "v3_auth_proto": "sha",
+      "v3_priv_pass": "",
+      "v3_priv_proto": "aes",
+      "v3_user": "",
+      "version": "v2c"
+    },
+    {
+      "host": "10.0.0.30",
+      "id": "nut1",
+      "name": "NUT",
+      "nominal_power_w": null,
+      "overrides": {
+        "charge_below_percent": null,
+        "comm_loss_shutdown_after_min": null,
+        "keep_shutdown_on_comm_loss": null,
+        "on_battery_low": null,
+        "on_battery_seconds": null,
+        "runtime_below_minutes": null
+      },
+      "password": "nut-pass",
+      "port": 3493,
+      "power_off": {
+        "command": "shutdown.return",
+        "delay_s": 300,
+        "enabled": true
+      },
+      "timeout_s": 3.0,
+      "type": "nut",
+      "ups_name": "eaton",
+      "username": "upsmon"
+    },
+    {
+      "host": "10.0.0.31",
+      "id": "apc1",
+      "name": "apcupsd",
+      "nominal_power_w": null,
+      "overrides": {
+        "charge_below_percent": null,
+        "comm_loss_shutdown_after_min": null,
+        "keep_shutdown_on_comm_loss": null,
+        "on_battery_low": null,
+        "on_battery_seconds": null,
+        "runtime_below_minutes": null
+      },
+      "port": 3551,
+      "timeout_s": 3.0,
+      "type": "apcupsd"
+    }
+  ]
+}

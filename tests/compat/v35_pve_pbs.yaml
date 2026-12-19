@@ -1,0 +1,44 @@
+# Shape of 3.5: ups list without type, typed and untyped hosts, a PBS, no ids anywhere.
+configured: true
+dry_run: true
+ups:
+  - id: rack-a
+    name: Rack A
+    host: 10.0.0.9
+    version: v3
+    mib: auto
+    v3_user: monitor
+    v3_auth_proto: sha
+    v3_auth_pass: auth-pass-123
+    v3_priv_proto: aes
+    v3_priv_pass: priv-pass-456
+  - id: rack-b
+    name: Rack B
+    type: snmp
+    host: 10.0.0.10
+    community: public
+    overrides:
+      runtime_below_minutes: 5
+hosts:
+  - name: pve01
+    api_url: https://10.0.0.11:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-pve01
+    ups_ids: [rack-a, rack-b]
+    ups_policy: all
+  - type: pbs
+    name: backup
+    api_url: https://10.0.0.20:8007
+    token_id: ups@pbs!shutdown
+    token_secret: tok-pbs
+    ups_ids: [rack-b]
+    ups_policy: any
+    order: 0
+  - type: pve
+    name: pve-self
+    api_url: https://10.0.0.13:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok-self
+    this_host: true
+    enabled: true
+session_secret: "1111111111111111111111111111111111111111111111111111111111111111"

@@ -1,0 +1,31 @@
+# Shape of a 2.x installation: one "snmp:" block, hosts without type, id or ups_ids.
+configured: true
+dry_run: false
+snmp:
+  host: 10.0.0.9
+  port: 161
+  version: v2c
+  community: secret-community
+  timeout_s: 3
+  retries: 1
+hosts:
+  - name: pve01
+    api_url: https://10.0.0.11:8006
+    token_id: ups@pve!shutdown
+    token_secret: 11111111-2222-3333-4444-555555555555
+    verify_tls: false
+    order: 1
+  - name: pve02
+    api_url: https://10.0.0.12:8006/
+    token_id: ups@pve!shutdown
+    token_secret: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+    this_host: true
+thresholds:
+  on_battery_seconds: 600
+  runtime_below_minutes: 10
+  charge_below_percent: 30
+  on_battery_low: true
+webhook:
+  url: https://hooks.example.invalid/abc
+session_secret: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+ui_password_hash: $argon2id$v=19$m=65536,t=3,p=4$abc$def

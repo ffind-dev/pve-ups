@@ -1,0 +1,114 @@
+{
+  "appliance": {
+    "self_external": false,
+    "self_node": "",
+    "self_vmid": null
+  },
+  "configured": false,
+  "dry_run": true,
+  "history": {
+    "enabled": false,
+    "retention_days": 90
+  },
+  "hosts": [
+    {
+      "api_url": "https://10.0.0.11:8006",
+      "cluster": false,
+      "cluster_ceph": false,
+      "cluster_guest_stop": false,
+      "cluster_ha_disarm": true,
+      "cluster_shutdown_all": true,
+      "cluster_site": "",
+      "enabled": true,
+      "id": "dup",
+      "method": "api_token",
+      "name": "dup",
+      "order": 0,
+      "this_host": false,
+      "token_id": "",
+      "token_secret": "",
+      "type": "pve",
+      "ups_ids": [],
+      "ups_policy": "all",
+      "verify_tls": false
+    },
+    {
+      "api_url": "https://10.0.0.12:8006",
+      "cluster": false,
+      "cluster_ceph": false,
+      "cluster_guest_stop": false,
+      "cluster_ha_disarm": true,
+      "cluster_shutdown_all": true,
+      "cluster_site": "",
+      "enabled": true,
+      "id": "dup-2",
+      "method": "api_token",
+      "name": "dup",
+      "order": 0,
+      "this_host": false,
+      "token_id": "a@pve!b",
+      "token_secret": "s",
+      "type": "pve",
+      "ups_ids": [],
+      "ups_policy": "all",
+      "verify_tls": false
+    }
+  ],
+  "notifications": {
+    "email": [],
+    "webhooks": []
+  },
+  "ntp_server": "",
+  "selftest_enabled": true,
+  "selftest_hour": 9,
+  "selftest_interval_min": 1440,
+  "selftest_log_ok": true,
+  "session_secret": "4444444444444444444444444444444444444444444444444444444444444444",
+  "thresholds": {
+    "charge_below_percent": 30,
+    "cluster_abort_on_prep_failure": false,
+    "cluster_guest_force_after_s": 120,
+    "cluster_guest_shutdown_timeout_s": 300,
+    "cluster_prep_timeout_s": 60,
+    "comm_loss_shutdown_after_min": null,
+    "host_shutdown_timeout_s": 60,
+    "keep_shutdown_on_comm_loss": true,
+    "on_battery_low": true,
+    "on_battery_seconds": 600,
+    "poll_interval_battery_s": 8,
+    "poll_interval_normal_s": 30,
+    "rearm_after_mains_min": 5,
+    "runtime_below_minutes": 10,
+    "unreachable_alarm_after_polls": 3
+  },
+  "timezone": "",
+  "ui_password_hash": "",
+  "ups": [
+    {
+      "community": "public",
+      "host": "10.0.0.9",
+      "id": "ups1",
+      "mib": "auto",
+      "name": "",
+      "nominal_power_w": null,
+      "overrides": {
+        "charge_below_percent": null,
+        "comm_loss_shutdown_after_min": null,
+        "keep_shutdown_on_comm_loss": null,
+        "on_battery_low": null,
+        "on_battery_seconds": null,
+        "runtime_below_minutes": null
+      },
+      "port": 161,
+      "retries": 1,
+      "timeout_s": 3.0,
+      "type": "snmp",
+      "v3_auth_pass": "",
+      "v3_auth_proto": "sha",
+      "v3_priv_pass": "",
+      "v3_priv_proto": "aes",
+      "v3_user": "",
+      "version": "v2c"
+    }
+  ]
+}

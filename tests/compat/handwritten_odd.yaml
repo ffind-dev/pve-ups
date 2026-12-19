@@ -1,0 +1,9 @@
+# Hand-edited oddities that must keep loading: empty type, missing ids, a host without
+# token, duplicate names, values the validators pull back into range.
+ups:
+  - {name: "", type: "", host: 10.0.0.9}
+hosts:
+  - {type: "", name: dup, api_url: "https://10.0.0.11:8006"}
+  - {name: dup, api_url: "https://10.0.0.12:8006", token_id: "a@pve!b", token_secret: s}
+selftest_interval_min: 7
+session_secret: "4444444444444444444444444444444444444444444444444444444444444444"
