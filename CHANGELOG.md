@@ -32,6 +32,10 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 ### Changed
 - The UPS test's "stale data" label now names both cases it covers: a NUT driver or an
   apcupsd that has lost contact with the UPS.
+- The `opentelemetry-api<1.46` cap from 4.5.1 is lifted (#62): fastapi 0.165.2 fixed the
+  error it worked around (fastapi#16871). Deliberately without a new fastapi floor — an
+  in-app update keeps the fastapi/opentelemetry pair an installation already runs, while a
+  fresh install or Docker build resolves a fastapi that works with opentelemetry-api 1.46.
 
 ## [4.6.0] - 2026-12-15
 
