@@ -383,12 +383,17 @@ class HostType(str, Enum):
 
 
 class HostConfig(BaseModel):
-    """Fields every shutdown target shares, regardless of which product it runs.
+    """Fields every shutdown target shares, regardless of how it is reached.
 
     The engine, the host↔UPS mapping and the whole trigger machinery only ever touch
     these — a new target type therefore inherits the eligibility, ordering and
-    fail-safe logic unchanged. What differs per product (auth header, ACL path,
-    privilege name, node path) lives in the client module behind app/targets.py.
+    fail-safe logic unchanged. How a target is reached (an HTTP API with a token, an SSH
+    login) lives in a subclass, and what differs per product in the client module behind
+    app/targets.py.
+
+    Nothing here may assume an API: code that is not specific to one product asks the
+    entry itself (``missing_settings``, ``secret_fields``) or checks for
+    ``ApiHostConfig`` before it reads an API field.
     """
 
     # Identity, mirroring UpsBase and WebhookConfig: ``id`` is a stable slug (auto-filled
@@ -396,12 +401,6 @@ class HostConfig(BaseModel):
     # Proxmox node name, and correcting a typo in it must not read as "a different host".
     id: str = ""
     name: str  # Proxmox node name, e.g. "pve01"; a free label for products that ignore it
-    api_url: str  # e.g. "https://10.0.0.10:8006"
-    method: ShutdownMethod = ShutdownMethod.api_token
-    # API token: user@realm!tokenid + secret
-    token_id: str = ""  # "ups@pve!shutdown"
-    token_secret: SecretStr = SecretStr("")
-    verify_tls: bool = False  # PVE ships self-signed certs by default
     this_host: bool = False  # the host carrying this appliance -> shut down last
     order: int = 0  # ascending; this_host is forced last regardless
     enabled: bool = True
@@ -429,18 +428,56 @@ class HostConfig(BaseModel):
         """
         return self.id or f"{getattr(self, 'type', 'pve')}:{self.name}"
 
+    def missing_settings(self) -> list[str]:
+        """What keeps a shutdown from reaching this target, as short phrases (empty: none).
+
+        Asked of the entry rather than restated in AppConfig.incomplete_host, so each
+        type says for itself what it needs — the same idea as UpsBase.configured.
+        """
+        return []
+
+    @classmethod
+    def secret_fields(cls) -> dict[str, str]:
+        """Secret field names -> default value, for the API's masked-secret reconcile."""
+        return {}
+
+
+class ApiHostConfig(HostConfig):
+    """A target shut down through an HTTP API with a token: Proxmox VE and Backup Server.
+
+    The fields are exactly the ones every host had before other ways to reach a target
+    existed — same names, types and defaults — so a stored configuration means the same
+    as it always did (tests/test_config_compat.py pins that).
+    """
+
+    api_url: str  # e.g. "https://10.0.0.10:8006"
+    method: ShutdownMethod = ShutdownMethod.api_token
+    # API token: user@realm!tokenid + secret
+    token_id: str = ""  # "ups@pve!shutdown"
+    token_secret: SecretStr = SecretStr("")
+    verify_tls: bool = False  # PVE ships self-signed certs by default
+
     @property
     def api_node(self) -> str:
         """The ``{node}`` path segment of the shutdown call."""
         return self.name
 
+    def missing_settings(self) -> list[str]:
+        missing = []
+        if not self.api_url.strip():
+            missing.append("no API URL")
+        if not self.token_id.strip():
+            missing.append("no API token ID")
+        if not self.token_secret.get_secret_value():
+            missing.append("no API token secret")
+        return missing
+
     @classmethod
     def secret_fields(cls) -> dict[str, str]:
-        """Secret field names -> default value, for the API's masked-secret reconcile."""
         return {"token_secret": ""}
 
 
-class PveHostConfig(HostConfig):
+class PveHostConfig(ApiHostConfig):
     """A Proxmox VE node (the original, and still the default target)."""
 
     # Plain string literal (not the enum) for the same reason as SnmpConfig.type: a
@@ -513,7 +550,7 @@ class PveHostConfig(HostConfig):
         return value.strip()[:SITE_LABEL_MAX]
 
 
-class PbsHostConfig(HostConfig):
+class PbsHostConfig(ApiHostConfig):
     """A Proxmox Backup Server instance (default API port 8007)."""
 
     type: Literal["pbs"] = "pbs"
@@ -1241,14 +1278,7 @@ class AppConfig(BaseModel):
         """
         if not host.enabled:
             return ""
-        missing = []
-        if not host.api_url.strip():
-            missing.append("no API URL")
-        if not host.token_id.strip():
-            missing.append("no API token ID")
-        if not host.token_secret.get_secret_value():
-            missing.append("no API token secret")
-        return ", ".join(missing)
+        return ", ".join(host.missing_settings())
 
     def ordered_hosts(self) -> list[HostConfig]:
         """Enabled hosts in shutdown order; the appliance's own host always last."""
@@ -1301,11 +1331,12 @@ class AppConfig(BaseModel):
         Almost always a copy-paste slip (entry duplicated, IP not adjusted), and the one
         state in which the node name still decides where a shutdown lands — see
         api_url_is_unique(). Across all types on purpose: two Backup Servers on one URL is
-        the same mistake as two PVE nodes.
+        the same mistake as two PVE nodes. Targets without an API (SSH) have no URL to
+        share and are not counted.
         """
         seen: dict[str, int] = {}
         for host in self.hosts:
-            if host.enabled:
+            if host.enabled and isinstance(host, ApiHostConfig):
                 key = _norm_api_url(host.api_url)
                 seen[key] = seen.get(key, 0) + 1
         return sorted(url for url, count in seen.items() if url and count > 1)
@@ -1317,7 +1348,12 @@ class AppConfig(BaseModel):
         decides whether the shutdown may address /nodes/localhost instead of a configured
         name (see app/proxmox.py). Where a URL serves several entries, PVE's proxying is
         the only thing that tells them apart, so the name has to stay in the path.
+
+        True for a target without an API: it has no URL it could share, and nothing reads
+        the answer for it (only the Proxmox VE client acts on it).
         """
+        if not isinstance(host, ApiHostConfig):
+            return True
         return _norm_api_url(host.api_url) not in self.duplicate_api_urls()
 
 

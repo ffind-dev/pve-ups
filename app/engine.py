@@ -33,7 +33,7 @@ from typing import NamedTuple, Optional
 
 from . import __version__, cluster, db, decide, history, localtime, notify, sources, targets, trace
 from .events import EV, EventSubject, code_of, params_of
-from .config import AppConfig, HostConfig, PveHostConfig, Thresholds, UpsBase
+from .config import AppConfig, ApiHostConfig, HostConfig, PveHostConfig, Thresholds, UpsBase
 from .sources import poll
 from .ups import UpsState
 
@@ -2452,7 +2452,8 @@ class Engine:
             self._dup_url_warned.add(url)
             names = [
                 h.name for h in self.cfg.hosts
-                if h.enabled and h.api_url.strip().rstrip("/").lower() == url
+                if h.enabled and isinstance(h, ApiHostConfig)
+                and h.api_url.strip().rstrip("/").lower() == url
             ]
             await self._hint(
                 EV.HOSTS_SHARE_API_URL("Several hosts share one API URL"),
