@@ -171,7 +171,7 @@
   <header class="topbar">
     <span class="brand">
       <svg class="mark icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 8.5 8 11 4.6-2.5 8-6 8-11V5l-8-3z"/></svg>
-      PVE-UPS <span class="sub">Benutzerhandbuch · v4.6.0</span>
+      PVE-UPS <span class="sub">Benutzerhandbuch · v4.7.0</span>
     </span>
     <span class="spacer"></span>
     <a class="btn" href="https://github.com/ffind-dev/pve-ups" target="_blank"
@@ -210,8 +210,9 @@
         <h1>PVE-UPS — Benutzerhandbuch</h1>
         <p class="muted">Eine schlanke USV-Shutdown-Appliance für Proxmox VE: Sie überwacht
         eine oder mehrere USVs — per SNMP, über einen NUT-Server oder aus einem vorhandenen apcupsd — und fährt bei
-        Stromausfall die zugeordneten Proxmox-Hosts geordnet herunter, ohne irgendwo von
-        Hand gepflegte Konfigurationsdateien. Dieses Handbuch richtet sich an technisch
+        Stromausfall die zugeordneten Hosts geordnet herunter — Proxmox-VE-Knoten, Backup
+        Server und per SSH jede andere Maschine —, ohne irgendwo von Hand gepflegte
+        Konfigurationsdateien. Dieses Handbuch richtet sich an technisch
         versierte Administratoren, die das Produkt noch nicht kennen.</p>
       </div>
 
@@ -513,7 +514,11 @@ chmod 0440 /etc/sudoers.d/pve-ups</code></pre>
           <li><b>Der Host-Key ist festgepinnt.</b> An einen Server, dessen Schlüssel nicht
           bestätigt ist, geht nichts, und ein geänderter Schlüssel (Neuinstallation oder etwas
           anderes unter der Adresse) wird abgewiesen: kein Kennwort, kein Befehl. Der Test
-          bietet den neuen Schlüssel dann zur Bestätigung an.</li>
+          bietet den neuen Schlüssel dann zur Bestätigung an. Deshalb braucht ein SSH-Ziel
+          eine <b>feste Adresse</b> (statische IP, DHCP-Reservierung oder DNS-Name): Bekommt
+          die Maschine nach einem Neustart per DHCP eine andere IP, wird sie nicht mehr
+          erreicht — und was unter der alten Adresse antwortet, weist der gepinnte Schlüssel
+          ab. Der Selbsttest meldet das.</li>
           <li><b>Der Test führt nie einen Befehl aus.</b> Mit einem beschränkten Schlüssel
           <i>ist</i> jeder Befehl der Shutdown — Test und regelmäßiger Selbsttest bauen daher
           nur die Verbindung auf, prüfen den Host-Key und melden sich an. Ob das Konto die
@@ -535,7 +540,7 @@ chmod 0440 /etc/sudoers.d/pve-ups</code></pre>
           <tbody>
             <tr><td>systemd</td><td><code>systemctl poweroff</code></td><td>fast jedes aktuelle Linux</td></tr>
             <tr><td>poweroff</td><td><code>poweroff</code></td><td>BusyBox, Alpine, viele NAS-Systeme</td></tr>
-            <tr><td>SysV / BSD</td><td><code>shutdown -h now</code></td><td>ältere Linux-Systeme, FreeBSD und andere BSDs</td></tr>
+            <tr><td>SysV / BSD</td><td><code>shutdown -h now</code></td><td>ältere Linux-Systeme, FreeBSD und andere BSDs (unter FreeBSD hält <code>-h</code> das System nur an, der Strom bleibt an — sauber, aber zum echten Ausschalten den eigenen Befehl <code>shutdown -p now</code> nehmen)</td></tr>
             <tr><td>Windows (OpenSSH)</td><td><code>shutdown /s /t 0</code></td><td>Windows mit OpenSSH-Server</td></tr>
           </tbody>
         </table>
@@ -730,7 +735,7 @@ NISPORT 3551</code></pre>
         <div class="callout warn">
           <span><b>apcupsd wartet nicht auf diese Appliance.</b> Hat es sich zum Shutdown
           entschieden, fährt es seinen Rechner herunter und schaltet bei den meisten
-          Installationen danach den USV-Ausgang ab — egal, ob die Proxmox-Hosts schon aus
+          Installationen danach den USV-Ausgang ab — egal, ob die Shutdown-Ziele schon aus
           sind. Die eigenen Schwellen von apcupsd deshalb so setzen, dass sie <b>später</b>
           greifen als die hier eingestellten (niedrigere <code>BATTERYLEVEL</code> und
           <code>MINUTES</code>, <code>TIMEOUT 0</code>), damit PVE-UPS die Hosts zuerst
@@ -852,8 +857,9 @@ NISPORT 3551</code></pre>
         „Reihenfolge" — aufsteigend, die <b>0 kommt also zuerst</b>: alles mit derselben
         Zahl wird <i>gleichzeitig</i> angewiesen, und die nächste Stufe startet, sobald die
         Befehle dieser Stufe <b>angenommen</b> sind. Auf das tatsächliche Ausschalten wartet
-        PVE-UPS nicht: Proxmox legt dafür nur einen Task an, die Stufen folgen also binnen
-        Sekunden aufeinander. Die Reihenfolge garantiert, wer seinen Befehl zuerst bekommt,
+        PVE-UPS nicht: Proxmox legt dafür nur einen Task an, und ein Shutdown-Befehl per
+        SSH kehrt zurück, sobald das Herunterfahren begonnen hat — die Stufen folgen also
+        binnen Sekunden aufeinander. Die Reihenfolge garantiert, wer seinen Befehl zuerst bekommt,
         nicht, wer zuerst aus ist. Ist eine Cluster-Vorbereitung eingeschaltet (etwa HA
         deaktivieren), läuft sie einmal vor der ersten Stufe und wird zurückgelesen, bevor
         der erste Knoten seinen Befehl bekommt. Der Host, der die Appliance selbst trägt
@@ -1983,7 +1989,7 @@ volumes:
           <span>Liegt das eigene Netz innerhalb von <code>172.17.0.0/16</code> –
           <code>172.31.0.0/16</code>, den Standard-Adresspool von Docker <b>vor</b> dem
           Start des Containers verschieben — Docker beansprucht diesen Bereich für seine
-          Bridges, und der Container würde eine USV oder einen Proxmox-Host darin nicht
+          Bridges, und der Container würde eine USV oder ein Shutdown-Ziel darin nicht
           mehr erreichen. In <code>/etc/docker/daemon.json</code> z.B.
           <code>{"bip":"10.210.0.1/24","default-address-pools":[{"base":"10.211.0.0/16","size":24}]}</code>,
           danach <code>systemctl restart docker</code>.</span>
@@ -2244,6 +2250,24 @@ systemctl start pve-usv-agent.service</code></pre>
         <p class="muted">Vereinfachte, nutzersichtbare Highlights. Der vollständige technische
         Verlauf steht im <a href="https://github.com/ffind-dev/pve-ups/blob/main/CHANGELOG.md"
         target="_blank" rel="noopener">Changelog des GitHub-Repositories</a>.</p>
+
+        <div class="cl-ver">4.7.0 <span class="date">2026</span></div>
+        <ul>
+          <li><b>Jede Maschine per SSH als Shutdown-Ziel</b> (Beta): das meistgewünschte
+          Feature, einmal gelöst für Linux, NAS-Systeme, BSD und Windows statt einer Anbindung
+          je Produkt. Proxmox bleibt im Mittelpunkt und behält seine API. Siehe
+          <a href="#ssh">Jede Maschine per SSH</a>.</li>
+          <li><b>Flexibilität, mit so wenig Rechten, wie SSH erlaubt</b>: Ein Recht nur zum
+          Herunterfahren, wie es ein Proxmox-API-Token hat, gibt es hier nicht. Stattdessen
+          bekommt jeder Host einen eigenen Schlüssel, beschränkt auf den einen
+          Shutdown-Befehl, und der Host-Key des Servers wird festgepinnt.</li>
+          <li><b>apcupsd als USV-Quelle</b> (Beta): eine USV, die ein vorhandener apcupsd
+          verwaltet — Unraid, pfSense, ein Server mit APC per USB —, ohne den Dienst zu
+          ersetzen. Siehe <a href="#apcupsd">apcupsd</a>.</li>
+          <li><b>Sicherere Updates</b>: vor jedem Update eine Kopie der <code>config.yaml</code>,
+          und eine unveränderte Konfiguration bleibt beim ersten Speichern Byte für Byte
+          gleich. Siehe <a href="#updates">Updates</a>.</li>
+        </ul>
 
         <div class="cl-ver">4.6.0 <span class="date">2026</span></div>
         <ul>

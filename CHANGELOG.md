@@ -10,6 +10,30 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-20
+
+A release about the machines next to Proxmox. Proxmox VE and Backup Server stay the focus,
+but shutting down other systems was by far the most requested feature. Rather than one
+integration per product, the appliance now logs in over SSH — one general approach that
+covers Linux servers, NAS systems, BSD and Windows alike — and it reads UPS devices that an
+existing apcupsd already manages.
+
+New: shutdown targets of type `ssh` and UPS sources of type `apcupsd`, both Beta. No
+existing config needs editing; going back to an older release afterwards needs the copy of
+`config.yaml` that every update now keeps.
+
+### Highlights
+- **Any machine over SSH as a shutdown target** (Beta, #18, #66): the most requested feature, solved
+  once for Linux, NAS systems, BSD and Windows instead of one integration per product.
+  Proxmox stays the focus and keeps its API.
+- **Flexibility, with as little privilege as SSH allows**: there is no privilege made just
+  for shutting down, as a Proxmox API token has. Instead each host gets its own key, limited
+  to the one shutdown command, and the server's host key is pinned.
+- **apcupsd as a UPS source** (Beta, #65; thanks @bbbzzzz): a UPS that an existing apcupsd
+  manages — Unraid, pfSense, a server with an APC on USB — without replacing the daemon.
+- **Safer updates**: a copy of `config.yaml` before every update, and an unchanged
+  configuration stays byte for byte the same when it is saved for the first time.
+
 ### Added
 - **apcupsd as a UPS source** (Beta, #65; thanks @bbbzzzz): a UPS that an existing apcupsd
   already manages — Unraid, pfSense, OPNsense, a server with an APC on USB — is read through
@@ -28,11 +52,12 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
   keeps running.
 - `tests/apcupsdsim.py`, a fake apcupsd NIS for development and the test suite, modelled on
   a report captured from apcupsd 3.14.14.
-- **Any machine over SSH as a shutdown target** (Beta): Linux of any distribution, NAS
+- **Any machine over SSH as a shutdown target** (Beta, #18, #66): Linux of any distribution, NAS
   systems, BSD, Windows with OpenSSH. The appliance logs in and runs one shutdown command —
   a preset (`systemctl poweroff`, `poweroff`, `shutdown -h now`, `shutdown /s /t 0`) or a
   custom one — optionally through `sudo`, without a password or with one sent on stdin
-  (never on the command line). Login with a key pair or with a password.
+  (never on the command line). Login with a key pair or with a password. #53 was an earlier
+  proposal for Linux servers over SSH.
 - SSH key pairs are generated per host on the appliance; the private key never reaches the
   browser. The host card shows the `authorized_keys` line already restricted to the
   shutdown command (`restrict,command="..."`). A pasted unencrypted OpenSSH or PEM key is
@@ -62,6 +87,9 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
   `/api/health` counts such a host as ok once its login works.
 - The UPS test's "stale data" label now names both cases it covers: a NUT driver or an
   apcupsd that has lost contact with the UPS.
+- The settings section for hosts is now called **Shutdown targets** — it lists Proxmox VE,
+  Backup Server and SSH entries. Its help text, the hint on the host shutdown timeout and
+  the hint on an SSH card's name field say so instead of assuming an API.
 - The `opentelemetry-api<1.46` cap from 4.5.1 is lifted (#62): fastapi 0.165.2 fixed the
   error it worked around (fastapi#16871). Deliberately without a new fastapi floor — an
   in-app update keeps the fastapi/opentelemetry pair an installation already runs, while a
@@ -1693,7 +1721,8 @@ keep working).
   needs; a legacy `notifications.smtp` config key is ignored on load and dropped on the
   next save.
 
-[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.6.0...HEAD
+[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.7.0...HEAD
+[4.7.0]: https://github.com/ffind-dev/pve-ups/compare/v4.6.0...v4.7.0
 [4.6.0]: https://github.com/ffind-dev/pve-ups/compare/v4.5.1...v4.6.0
 [4.5.1]: https://github.com/ffind-dev/pve-ups/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/ffind-dev/pve-ups/compare/v4.4.0...v4.5.0
