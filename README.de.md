@@ -55,21 +55,26 @@ läuft, darunter das Live-Schaubild der Versorgung:*
 ![Dashboard während eines Stromausfalls](Screenshots/dashboard.png)
 
 <details>
-<summary>Weitere Screenshots (USV-Status &amp; -Einstellungen, Hosts, Cluster-Vorbereitung, Webhooks)</summary>
+<summary>Weitere Screenshots (USV-Status &amp; -Einstellungen, Shutdown-Ziele, Cluster-Vorbereitung, Simulation, Ausfall-Replay, Webhooks)</summary>
 
 *USV-Statuskarten — Quelle, tatsächlich verwendete MIB, Ladung, Restlaufzeit:*
 
 ![USV-Status](Screenshots/ups-status.png)
 
-*Ein USV-Eintrag: ausgelesen per SNMP (Netzwerkkarte) oder über einen NUT-Server, MIB-Wahl,
-Zeitlimit und Wiederholungen, optionale Schwellen je USV:*
+*Ein USV-Eintrag: ausgelesen per SNMP (Netzwerkkarte), über einen NUT-Server oder aus
+apcupsd, MIB-Wahl, Zeitlimit und Wiederholungen, optionale Schwellen je USV:*
 
 ![USV-Einstellungen](Screenshots/ups-settings.png)
 
-*Host-Einstellungen — Typ Proxmox VE oder Backup Server je Eintrag, API-Token, welche USVs
-ihn versorgen, UND/ODER-Logik und das daraus entstehende Schaubild:*
+*Shutdown-Ziele — Proxmox VE, Backup Server oder jede Maschine per SSH je Eintrag, welche
+USVs es versorgen, UND/ODER-Logik und das daraus entstehende Schaubild:*
 
-![Host-Einstellungen](Screenshots/host-settings.png)
+![Shutdown-Ziele](Screenshots/host-settings.png)
+
+*Jede Maschine per SSH (Beta): ein auf der Appliance erzeugtes Schlüsselpaar, die Zeile für
+`authorized_keys`, die es auf den Shutdown-Befehl beschränkt, und der festgepinnte Host-Key:*
+
+![SSH als Shutdown-Ziel](Screenshots/host-settings-ssh.png)
 
 *Live-Vorschau der Shutdown-Reihenfolge: Hosts mit gleicher Nummer gehen gleichzeitig, der
 eigene Host der Appliance immer zuletzt:*
@@ -82,9 +87,19 @@ disarmen und einen hyperkonvergenten (Ceph-)Cluster vorbereiten:*
 ![Cluster-Optionen an einem Host](Screenshots/host-settings-cluster.png)
 
 *Cluster-Vorbereitung — die Zeitlimits der einzelnen Schritte, die Worst-Case-Akkuzeit, die
-daraus entsteht, und der Gast, in dem die Appliance selbst läuft:*
+daraus entsteht, und ob eine gescheiterte Vorbereitung den Shutdown zurückhält:*
 
 ![Einstellungen der Cluster-Vorbereitung](Screenshots/cluster-preparation.png)
+
+*Stromausfall simulieren: USVs ein- und ausschalten und Schritt für Schritt sehen, was die
+echte Shutdown-Logik tun würde — gesendet wird nichts:*
+
+![Simulation eines Stromausfalls](Screenshots/simulation.png)
+
+*Verlauf: alle Ausfälle des Zeitraums, und ein aufgezeichneter im Replay — die Entscheidungen
+so, wie sie gefallen sind, mit der Topologie dieses Moments:*
+
+![Ausfall-Replay im Verlauf](Screenshots/history-replay.png)
 
 *Webhooks: einer je Ziel, jeder mit eigenem Format (Slack, Discord, Teams, ntfy, Status-JSON
 oder eigene Vorlage), Schweregrad-Filter und Testversand:*
@@ -177,7 +192,7 @@ privilegierten Begleitprozess (kein systemd) im Image gibt:
 > **Liegt das eigene Netz innerhalb von `172.17.0.0/16` – `172.31.0.0/16`**, den
 > Standard-Adresspool von Docker *vor* dem Start des Containers verschieben — Docker
 > beansprucht diesen Bereich für seine Bridges, und der Container würde eine USV oder
-> einen Proxmox-Host darin nicht mehr erreichen. In `/etc/docker/daemon.json`:
+> ein Shutdown-Ziel darin nicht mehr erreichen. In `/etc/docker/daemon.json`:
 > `{"bip":"10.210.0.1/24","default-address-pools":[{"base":"10.211.0.0/16","size":24}]}`,
 > danach `systemctl restart docker`.
 
@@ -231,7 +246,7 @@ pveum user token add ups@pve shutdown --privsep 0
 
 Der letzte Befehl gibt die **Token-ID** (`ups@pve!shutdown`) und das **Secret** aus (eine
 UUID, wird nur dieses eine Mal angezeigt — jetzt kopieren). Beides im Wizard unter
-**Proxmox-Hosts** eintragen (API-URL ist `https://<host-ip>:8006`) und die Verbindung mit
+**Shutdown-Ziele** eintragen (API-URL ist `https://<host-ip>:8006`) und die Verbindung mit
 **Test** prüfen.
 
 - **Im Cluster die Befehle nur einmal ausführen, auf einem beliebigen Knoten.** Benutzer,

@@ -50,21 +50,26 @@ the live power-feed diagram underneath:*
 ![Dashboard during a power outage](Screenshots/dashboard.png)
 
 <details>
-<summary>More screenshots (UPS status &amp; settings, hosts, cluster preparation, webhooks)</summary>
+<summary>More screenshots (UPS status &amp; settings, shutdown targets, cluster preparation, simulation, outage replay, webhooks)</summary>
 
 *UPS status cards — power source, the MIB actually in use, charge, remaining runtime:*
 
 ![UPS status](Screenshots/ups-status.png)
 
-*A UPS entry: read via SNMP (network card) or a NUT server, MIB selection, query timeout
-and retries, optional per-UPS thresholds:*
+*A UPS entry: read via SNMP (network card), a NUT server or apcupsd, MIB selection, query
+timeout and retries, optional per-UPS thresholds:*
 
 ![UPS settings](Screenshots/ups-settings.png)
 
-*Host settings — Proxmox VE or Backup Server per entry, API token, which UPS devices feed
-it, AND/OR logic, and the resulting feed diagram:*
+*Shutdown targets — Proxmox VE, Backup Server or any machine over SSH per entry, which UPS
+devices feed it, AND/OR logic, and the resulting feed diagram:*
 
-![Host settings](Screenshots/host-settings.png)
+![Shutdown targets](Screenshots/host-settings.png)
+
+*Any machine over SSH (Beta): a key pair generated on the appliance, the line for
+`authorized_keys` that restricts it to the shutdown command, and the pinned host key:*
+
+![SSH shutdown target](Screenshots/host-settings-ssh.png)
 
 *Live preview of the shutdown sequence: hosts sharing an order go at the same time, and
 the appliance's own host is always last:*
@@ -77,9 +82,19 @@ and prepare a hyper-converged (Ceph) cluster:*
 ![Cluster options on a host](Screenshots/host-settings-cluster.png)
 
 *Cluster preparation — the timeouts each step gets, the worst-case battery time they add
-up to, and the guest this appliance itself runs in:*
+up to, and whether a failed preparation holds the shutdown back:*
 
 ![Cluster preparation settings](Screenshots/cluster-preparation.png)
+
+*Simulate an outage: switch UPS devices on and off and watch, step by step, what the
+real shutdown logic would do — nothing is sent anywhere:*
+
+![Outage simulation](Screenshots/simulation.png)
+
+*History: every outage of the period, and a recorded one replayed — the decisions as they
+were taken, with the topology of that moment:*
+
+![Outage replay in the history](Screenshots/history-replay.png)
 
 *Webhooks: one per target, each with its own format (Slack, Discord, Teams, ntfy, status
 JSON or a custom template), severity filter and test button:*
@@ -167,7 +182,7 @@ privileged companion process (no systemd) inside the image:
 
 > **If your network lies within `172.17.0.0/16` – `172.31.0.0/16`**, move Docker's default
 > address pool *before* starting the container — Docker claims that range for its bridges,
-> and the container would no longer reach a UPS or Proxmox host in it. In
+> and the container would no longer reach a UPS or shutdown target in it. In
 > `/etc/docker/daemon.json`:
 > `{"bip":"10.210.0.1/24","default-address-pools":[{"base":"10.211.0.0/16","size":24}]}`,
 > then `systemctl restart docker`.
@@ -220,7 +235,7 @@ pveum user token add ups@pve shutdown --privsep 0
 ```
 
 The last command prints the **token ID** (`ups@pve!shutdown`) and the **secret** (a UUID,
-shown only this once — copy it now). Enter both in the wizard under **Proxmox hosts**
+shown only this once — copy it now). Enter both in the wizard under **Shutdown targets**
 (API URL is `https://<host-ip>:8006`) and check the connection with **Test**.
 
 - **In a cluster, run the commands only once, on any node.** Users, API tokens and ACLs
