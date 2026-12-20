@@ -8,7 +8,8 @@ Konfigurationsdateien.**
 PVE-UPS überwacht eine oder mehrere USVs — **mit SNMP-Netzwerkkarte (Standard RFC 1628
 oder Hersteller-MIB: APC PowerNet, CyberPower)** oder **über einen NUT-Server**, worüber USB- und
 seriell angeschlossene USVs gelesen werden — und fährt bei Stromausfall einen oder mehrere
-**Proxmox-VE-Hosts** (auf Wunsch auch einen **Proxmox Backup Server**) geordnet herunter.
+**Proxmox-VE-Hosts** (auf Wunsch auch einen **Proxmox Backup Server** oder jede andere
+Maschine per **SSH**) geordnet herunter.
 Der moderne Ersatz für herstellergebundene Appliances wie APC PowerChute Network Shutdown.
 Die komplette Einrichtung läuft über einen **Web-Wizard**; Monitoring gibt es als
 **REST/JSON**.
@@ -279,14 +280,35 @@ unterscheiden sich von Proxmox VE und erklären die Befehle oben:
 > Management-Segment erreichbar) oder ihn kurze Ausfälle auf seiner eigenen USV-Laufzeit
 > aussitzen lassen.
 
+### Jede andere Maschine (SSH, Beta)
+
+Für alles, was kein Proxmox ist — Linux beliebiger Distribution, ein NAS, BSD, Windows mit
+OpenSSH — den Typ **SSH** wählen. Die Appliance meldet sich an und führt einen
+Shutdown-Befehl aus: eine Vorlage (`systemctl poweroff`, `poweroff`, `shutdown -h now`,
+`shutdown /s /t 0`) oder einen eigenen, wahlweise über `sudo` (ohne Kennwort oder mit einem,
+das über stdin geht).
+
+- **Ein Schlüsselpaar je Host**, auf der Appliance erzeugt; der private Schlüssel verlässt
+  sie nie. Die Karte zeigt die Zeile für `authorized_keys`, schon auf den Shutdown-Befehl
+  beschränkt (`restrict,command="…"`), sodass der Schlüssel nichts anderes kann. Anmeldung
+  mit Kennwort geht ebenfalls.
+- **Der Host-Key des Servers wird festgepinnt**: Der erste **Test** zeigt seinen
+  Fingerabdruck zur Bestätigung. An einen Server mit unbestätigtem oder geändertem
+  Schlüssel geht nichts.
+- **Der Test führt den Befehl nie aus** — er prüft nur Host-Key und Anmeldung. Einmal von
+  Hand prüfen, ob das Konto herunterfahren darf (etwa `sudo -n -l systemctl poweroff`).
+
+Details und ein Schritt-für-Schritt-Beispiel stehen im Handbuch (Abschnitt 4).
+
 ## Funktionen
 
 - **Mehrere USVs** pro Instanz mit Host↔USV-Zuordnung und Logik pro Host
   (**UND** = redundante Netzteile, **ODER** = aufgeteilte Last), inkl. Live-Schaubild.
-- **Zwei Ziel-Typen**, in einer Instanz mischbar: **Proxmox-VE**-Knoten und ein **Proxmox
-  Backup Server** — je Host-Eintrag wählbar, jeweils mit eigenem Token-Schema und eigener
-  Rechteprüfung (vor dem Anbinden eines PBS in Produktion aber bitte die Warnung oben
-  lesen).
+- **Drei Ziel-Typen**, in einer Instanz mischbar: **Proxmox-VE**-Knoten und ein **Proxmox
+  Backup Server** — jeweils mit eigenem Token-Schema und eigener Rechteprüfung (vor dem
+  Anbinden eines PBS in Produktion aber bitte die Warnung oben lesen) — und, als Beta,
+  **jede Maschine per SSH** mit Vorlage oder eigenem Shutdown-Befehl, einem Schlüsselpaar
+  je Host und festgepinntem Host-Key.
 - **Zwei USV-Quellen**, in einer Instanz frei mischbar:
   - **SNMP v1/v2c und v3** (authPriv), nur lesend. Liest die Standard-RFC-1628-UPS-MIB
     oder eine **Hersteller-MIB** — derzeit **APC PowerNet**, womit APC-Karten

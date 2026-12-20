@@ -8,8 +8,9 @@ and no config files.**
 PVE-UPS monitors one or more UPS devices — **with an SNMP network card (standard RFC 1628
 or a vendor MIB: APC PowerNet, CyberPower)** or **through a NUT server**, which is how USB and
 serial UPS devices are read — and, on a power outage, shuts down one or more **Proxmox VE
-hosts** (and, if you want, a **Proxmox Backup Server**) in an orderly fashion. The modern
-replacement for vendor-locked appliances such as APC PowerChute Network Shutdown.
+hosts** (and, if you want, a **Proxmox Backup Server** or any other machine over **SSH**) in
+an orderly fashion. The modern replacement for vendor-locked appliances such as APC
+PowerChute Network Shutdown.
 Everything is configured through a **web wizard**; monitoring is available as **REST/JSON**.
 
 > [!IMPORTANT]
@@ -266,13 +267,33 @@ from Proxmox VE and explain the commands above:
 > instance, reachable only from a separate management segment), or let it ride out short
 > outages on its own UPS runtime.
 
+### Any other machine (SSH, Beta)
+
+For everything that is not Proxmox — Linux of any distribution, a NAS, BSD, Windows with
+OpenSSH — choose the type **SSH**. The appliance logs in and runs one shutdown command: a
+preset (`systemctl poweroff`, `poweroff`, `shutdown -h now`, `shutdown /s /t 0`) or your
+own, optionally through `sudo` (without a password, or with one sent on stdin).
+
+- **One key pair per host**, generated on the appliance; the private key never leaves it.
+  The card shows the line for `authorized_keys`, already restricted to the shutdown
+  command (`restrict,command="…"`), so the key can do nothing else. Password login works
+  too.
+- **The server's host key is pinned**: the first **Test** shows its fingerprint to
+  confirm. Nothing is sent to a server with an unconfirmed or changed key.
+- **The test never runs the command** — it checks the host key and the login only. Verify
+  once by hand that the account may shut down (e.g. `sudo -n -l systemctl poweroff`).
+
+Details and a step-by-step example are in the manual (section 4).
+
 ## Features
 
 - **Multiple UPS devices** per instance with host↔UPS mapping and per-host logic
   (**AND** = redundant power supplies, **OR** = split load), including a live feed diagram.
-- **Two target types**, mixable in one instance: **Proxmox VE** nodes and a **Proxmox
-  Backup Server** — selected per host entry, each with its own token scheme and privilege
-  check (but see the warning above before attaching a PBS in production).
+- **Three target types**, mixable in one instance: **Proxmox VE** nodes and a **Proxmox
+  Backup Server** — each with its own token scheme and privilege check (but see the
+  warning above before attaching a PBS in production) — and, as a Beta, **any machine over
+  SSH** with a preset or custom shutdown command, a key pair per host and a pinned host
+  key.
 - **Two UPS sources**, freely mixable in one instance:
   - **SNMP v1/v2c and v3** (authPriv), read-only. Reads the standard RFC 1628 UPS MIB or a
     **vendor MIB** — currently **APC PowerNet**, which is what makes APC cards work that
