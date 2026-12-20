@@ -103,3 +103,54 @@ def test_the_engine_takes_every_older_config(name):
     eng = Engine(load_config(COMPAT / f"{name}.yaml"), sandbox=True)
     snap = eng.snapshot()
     assert [h["id"] for h in snap["hosts"]] == [h.key for h in eng.cfg.ordered_hosts()]
+
+
+# Every field app.js hostFromRow() posts, with the value an untouched card holds for a
+# field of ANOTHER type. The form sends all of them for every card and the backend keeps
+# only the entry's own type's fields — so with all of them added, a stored configuration
+# must still come back exactly as it was.
+JS_EVERY_HOST_FIELD = {
+    "api_url": "", "method": "api_token", "token_id": "", "token_secret": "**********",
+    "verify_tls": False, "cluster": False, "cluster_shutdown_all": False,
+    "cluster_ceph": False, "cluster_guest_stop": False, "cluster_ha_disarm": True,
+    "cluster_site": "", "host": "", "port": 22, "username": "", "auth": "key",
+    "private_key": "**********", "public_key": "", "password": "**********",
+    "host_key": "", "sudo": "none", "command_preset": "systemd", "command": "",
+}
+
+
+@pytest.mark.parametrize("name", FIXTURES)
+def test_the_settings_page_posting_every_field_for_every_type_changes_nothing(name):
+    cfg = load_config(COMPAT / f"{name}.yaml")
+    form = json.loads(json.dumps(main._sanitized_config(cfg)))
+    for host in form["hosts"]:
+        for key, value in JS_EVERY_HOST_FIELD.items():
+            host.setdefault(key, value)
+    merged = main._merge_config(form, cfg)
+    assert _plain(merged) == _golden(name, _plain(cfg))
+
+
+# The order 4.6.x writes a PVE/PBS host entry in (checked against that release's own
+# save_config). Same order = the first save after an update leaves an unchanged
+# config.yaml byte for byte as it was, which matters to anyone keeping it in git.
+STORED_HOST_KEY_ORDER = [
+    "id", "name", "api_url", "method", "token_id", "token_secret", "verify_tls",
+    "this_host", "order", "enabled", "ups_ids", "ups_policy", "type", "cluster",
+    "cluster_shutdown_all", "cluster_ceph", "cluster_guest_stop", "cluster_ha_disarm",
+    "cluster_site",
+]
+
+
+@pytest.mark.parametrize("name", [n for n in FIXTURES if "ssh" not in n])
+def test_a_saved_api_host_keeps_the_field_order_earlier_releases_wrote(name, tmp_path):
+    import yaml
+
+    path = tmp_path / "config.yaml"
+    save_config(load_config(COMPAT / f"{name}.yaml"), path)
+    hosts = yaml.safe_load(path.read_text(encoding="utf-8"))["hosts"]
+    assert hosts
+    for host in hosts:
+        if host["type"] == "pve":
+            assert list(host) == STORED_HOST_KEY_ORDER, host["name"]
+        else:  # PBS: the same minus the PVE-only cluster fields
+            assert list(host) == [k for k in STORED_HOST_KEY_ORDER if k in host], host["name"]

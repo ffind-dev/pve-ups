@@ -24,6 +24,7 @@ from pydantic import (
     PrivateAttr,
     SecretStr,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -457,6 +458,23 @@ class ApiHostConfig(HostConfig):
     token_id: str = ""  # "ups@pve!shutdown"
     token_secret: SecretStr = SecretStr("")
     verify_tls: bool = False  # PVE ships self-signed certs by default
+
+    @model_serializer(mode="wrap")
+    def _stored_field_order(self, handler):
+        """Dump the fields in the order every release before this class wrote them.
+
+        A subclass's fields follow its parent's, so without this the API fields would move
+        below ``ups_policy`` and the first save after an update would rewrite every host
+        entry of an unchanged config.yaml — no difference in meaning, but a diff for
+        everyone who keeps the file under version control. tests/test_config_compat.py
+        pins the file to what the previous release writes, byte for byte.
+        """
+        data = handler(self)
+        if not isinstance(data, dict):
+            return data
+        own = [k for k in ApiHostConfig.model_fields if k not in HostConfig.model_fields]
+        head = [k for k in ("id", "name", *own) if k in data]
+        return {**{k: data[k] for k in head}, **{k: v for k, v in data.items() if k not in head}}
 
     @property
     def api_node(self) -> str:
