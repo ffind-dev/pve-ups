@@ -287,7 +287,10 @@ async def shutdown_node(host: SshHostConfig, timeout: float) -> tuple[bool, str]
         if accepted:
             return False, (f"The command was sent but did not finish within {timeout:.0f}s; "
                            f"it may still be running.")
-        return False, f"No answer within {timeout:.0f}s."
+        # The time it actually took, not the budget: connecting gives up after
+        # CONNECT_TIMEOUT_S already, and "no answer within 30s" after ten seconds sent
+        # people looking for a slow server instead of a missing one.
+        return False, f"No answer within {time.monotonic() - started:.0f}s."
     except Exception as exc:  # noqa: BLE001 - total by contract
         if accepted:
             # The server dropped the connection after it started the command: the usual

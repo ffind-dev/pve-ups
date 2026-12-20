@@ -10,7 +10,10 @@ tests here deliberately cross those seams:
 2. the poll loop itself (Engine._loop), which no other test runs;
 3. source parity: SNMP, NUT and apcupsd must mean the same thing for the same situation;
 4. safety invariants over seeded random sequences of readings;
-5. the failure paths of the clients and of the engine's state file.
+5. the failure paths of the clients and of the engine's state file;
+6. a mixed estate: Proxmox VE/Backup Server over real httpx and an SSH target over a real
+   SSH connection (tests/sshsim.py) in ONE run — same stage, later stage, this_host — so
+   neither kind of target can hold up, latch or silence the other.
 """
 
 import asyncio
@@ -23,15 +26,17 @@ import httpx
 import pytest
 from pysnmp.proto.rfc1902 import Integer
 
-from app import apcupsd, cluster, nut, sources, targets, ups
+from app import apcupsd, cluster, nut, sources, ssh, targets, ups
 from app import engine as engine_mod
 from app.config import (
     ApcupsdConfig,
     AppConfig,
     NutConfig,
+    NutPowerOff,
     PbsHostConfig,
     PveHostConfig,
     SnmpConfig,
+    SshHostConfig,
     Thresholds,
 )
 from app.engine import MAX_SHUTDOWN_ATTEMPTS, Engine, EngineIO
@@ -40,6 +45,7 @@ from app.proxmox import NodeVerdict, TestResult
 from app.ups import UpsState
 
 from apcupsdsim import FakeNis, build_report  # tests/ is on sys.path under pytest
+from sshsim import Account, FakeSshd, Reply, silent_tcp_server
 
 
 async def _until(cond, timeout: float = 5.0, step: float = 0.01) -> None:
@@ -703,3 +709,514 @@ async def test_a_disk_that_refuses_to_write_does_not_stop_the_shutdown(monkeypat
                                      battery_status="low")
     await eng._evaluate()
     assert eng.shutdown_triggered
+
+
+# =========================================================================================
+# 6. A mixed estate: PVE/PBS over real httpx and SSH over a real connection, in one run
+# =========================================================================================
+# The SSH tests (test_ssh.py) replace the API clients by recorders, and the tests above
+# know no SSH. Here both wires are real at once, so a target of one kind holding up,
+# latching or silencing one of the other kind shows up as what would leave the appliance.
+SSH_CMD = "systemctl poweroff"
+
+
+def _ssh_host(sshd: FakeSshd, **kw) -> SshHostConfig:
+    """A complete key-auth SSH entry for this server (account "ups"), fed by UPS "a"."""
+    private, public = ssh.generate_key_pair("t")
+    sshd.accounts.setdefault("ups", Account()).keys.append(public)
+    base = dict(name="nas", host="127.0.0.1", port=sshd.port, username="ups",
+                private_key=private, public_key=public, host_key=sshd.public_host_key(),
+                ups_ids=["a"])
+    base.update(kw)
+    return SshHostConfig(**base)
+
+
+def _mixed(sshd: FakeSshd, ssh_kw: dict | None = None, **th) -> AppConfig:
+    """_estate() with the SSH host in place of pve02.
+
+    Stage 1: pve01 (10.0.0.11) and nas (SSH). Stage 2: backup (PBS, 10.0.0.20).
+    Last: self (PVE, 10.0.0.13, this_host).
+    """
+    cfg = _estate(**th)
+    pve01, _pve02, backup, own = cfg.hosts
+    cfg.hosts = [pve01, _ssh_host(sshd, order=1, **(ssh_kw or {})), backup, own]
+    return cfg
+
+
+class _Clock:
+    """One time base for both wires: API requests (FakeApi "t") and SSH commands."""
+
+    def __init__(self, api: FakeApi, sshd: FakeSshd, reply=None):
+        self.api = api
+        self.ssh: list[tuple[str, float]] = []
+        self.reply = reply or (lambda cmd, stdin: Reply())
+
+        def respond(cmd, stdin):
+            self.ssh.append((cmd, time.monotonic() - self.api.t0))
+            return self.reply(cmd, stdin)
+
+        sshd.respond = respond
+
+    def start(self) -> None:
+        self.api.t0 = time.monotonic()
+
+    def api_t(self) -> dict:
+        return {p["host"]: p["t"] for p in self.api.posts()}
+
+
+async def _low_into(eng: Engine, nis: FakeNis, clock: _Clock) -> None:
+    """Read a low battery off the fake apcupsd, then start the clock and evaluate."""
+    nis.scenario = "low"
+    eng.ups_rt["a"].state = await sources.poll(
+        ApcupsdConfig(id="a", host="127.0.0.1", port=nis.port, timeout_s=1))
+    clock.start()
+    # Our own outer bound: a sweep that hangs is a worse report than one that fails.
+    await asyncio.wait_for(eng._evaluate(), timeout=30)
+
+
+@pytest.mark.asyncio
+async def test_mixed_pve_and_ssh_in_one_stage_both_go_before_the_next_stage(api):
+    async with FakeSshd() as sshd, FakeNis() as nis:
+        clock = _Clock(api, sshd)
+        eng = Engine(_mixed(sshd))
+        events = _recorder(eng)
+        await _low_into(eng, nis, clock)
+
+    # The PVE request is byte for byte what it was before SSH existed.
+    pve = api.posts("10.0.0.11")
+    assert len(pve) == 1
+    assert pve[0]["path"] == "/api2/json/nodes/localhost/status"
+    assert pve[0]["auth"] == "PVEAPIToken=ups@pve!sd=s1"
+    assert pve[0]["body"] == b"command=shutdown"
+    # The SSH host got exactly its command, once, over its key.
+    assert [c for c, _ in clock.ssh] == [SSH_CMD]
+    # (asyncssh offers the key, then signs with it: the server sees publickey twice)
+    assert {lg.method for lg in sshd.logins} == {"publickey"}
+    assert sshd.passwords_seen() == []
+    # Stage 1 (pve01 + nas) is complete before stage 2 starts; this_host is last.
+    t = clock.api_t()
+    assert t["10.0.0.20"] >= max(t["10.0.0.11"], clock.ssh[0][1])
+    assert t["10.0.0.13"] >= t["10.0.0.20"]
+    assert len(api.posts()) == 3
+    assert all(eng.host_states[h.key]["shutdown_state"] == "sent" for h in eng.cfg.hosts)
+    assert _codes(events).count(EV.HOST_SHUTDOWN_SENT.code) == 4
+
+
+@pytest.mark.asyncio
+async def test_mixed_a_hanging_ssh_host_holds_neither_its_api_peer_nor_the_next_stage(
+        api, monkeypatch):
+    """The SSH server takes the command and never answers. Its API peer goes at once, the
+    next stage waits for the deadline and not longer, and this_host still goes."""
+    monkeypatch.setattr(targets, "DEADLINE_GRACE_S", 0.2)
+    async with FakeSshd() as sshd, FakeNis() as nis:
+        clock = _Clock(api, sshd, reply=lambda cmd, stdin: Reply(mode="hang"))
+        cfg = _mixed(sshd)
+        cfg.thresholds.host_shutdown_timeout_s = 1
+        eng = Engine(cfg)
+        _recorder(eng)
+        started = time.monotonic()
+        await _low_into(eng, nis, clock)
+        elapsed = time.monotonic() - started
+
+    t = clock.api_t()
+    assert t["10.0.0.11"] < 0.5           # the API peer was not held back
+    assert 0.9 < t["10.0.0.20"] < 2.5     # next stage: after the deadline, not later
+    assert "10.0.0.13" in t               # the appliance's own node still went
+    assert elapsed < 6                    # the hang + its one retry before this_host
+    nas = eng.host_states[cfg.hosts[1].key]
+    assert nas["shutdown_state"] == "failed" and "did not finish" in nas["last_error"]
+
+
+@pytest.mark.asyncio
+async def test_mixed_a_silent_ssh_port_holds_neither_its_api_peer_nor_the_next_stage(
+        api, monkeypatch):
+    """TCP accepted, no SSH banner ever: the handshake itself must be bounded."""
+    monkeypatch.setattr(targets, "DEADLINE_GRACE_S", 0.2)
+    server, port, never = await silent_tcp_server()
+    try:
+        async with FakeSshd() as sshd, FakeNis() as nis:
+            clock = _Clock(api, sshd)
+            cfg = _mixed(sshd, ssh_kw={"port": port})
+            cfg.thresholds.host_shutdown_timeout_s = 1
+            eng = Engine(cfg)
+            _recorder(eng)
+            started = time.monotonic()
+            await _low_into(eng, nis, clock)
+            elapsed = time.monotonic() - started
+    finally:
+        never.set()
+        server.close()
+
+    t = clock.api_t()
+    assert t["10.0.0.11"] < 0.5
+    assert 0.9 < t["10.0.0.20"] < 2.5
+    assert "10.0.0.13" in t
+    assert elapsed < 6
+    assert clock.ssh == [] and sshd.logins == []
+    assert eng.host_states[cfg.hosts[1].key]["shutdown_state"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_mixed_a_hanging_api_holds_neither_its_ssh_peer_nor_the_next_stage(
+        api, monkeypatch):
+    """The mirror image: pve01's API accepts and says nothing; the SSH host beside it goes
+    at once — which also shows the stage really runs its hosts concurrently."""
+    monkeypatch.setattr(targets, "DEADLINE_GRACE_S", 0.2)
+    never = asyncio.Event()
+
+    async def hang(_request):
+        await never.wait()
+
+    api.behaviour["10.0.0.11"] = hang
+    async with FakeSshd() as sshd, FakeNis() as nis:
+        clock = _Clock(api, sshd)
+        cfg = _mixed(sshd)
+        cfg.thresholds.host_shutdown_timeout_s = 1
+        eng = Engine(cfg)
+        _recorder(eng)
+        await _low_into(eng, nis, clock)
+
+    assert [c for c, _ in clock.ssh] == [SSH_CMD]
+    assert clock.ssh[0][1] < 0.9          # did not wait for the hanging API
+    t = clock.api_t()
+    assert 0.9 < t["10.0.0.20"] < 2.5
+    assert "10.0.0.13" in t
+    assert eng.host_states[cfg.hosts[1].key]["shutdown_state"] == "sent"
+    assert eng.host_states[cfg.hosts[0].key]["shutdown_state"] == "failed"
+
+
+class _PowerRec(EngineIO):
+    """The real shutdown path; only the UPS power-off is recorded instead of sent."""
+
+    def __init__(self):
+        self.order: list[str] = []
+
+    async def shutdown(self, host, **kw):
+        result = await super().shutdown(host, **kw)
+        self.order.append(host.name)
+        return result
+
+    async def power_off(self, ups, command):
+        self.order.append(f"power_off:{ups.id}")
+        return nut.PowerOffResult(True, "sent", verified=True, delay_s=ups.power_off.delay_s)
+
+    async def power_cycle(self, ups):
+        return await self.power_off(ups, sources.CMD_REBOOT)
+
+
+def _power_cfg(sshd: FakeSshd, *, ssh_this: bool) -> AppConfig:
+    """A NUT UPS with power-off on, feeding pve01, a PBS and an SSH host — the SSH host
+    either as this_host or in stage 1 next to pve01 with a PVE this_host."""
+    hosts = [
+        PveHostConfig(name="pve01", api_url="https://10.0.0.11:8006", order=1,
+                      token_id="ups@pve!sd", token_secret="s1", ups_ids=["a"]),
+        PbsHostConfig(name="backup", api_url="https://10.0.0.20:8007", order=2,
+                      token_id="ups@pbs!sd", token_secret="s3", ups_ids=["a"]),
+        _ssh_host(sshd, name="self" if ssh_this else "nas", this_host=ssh_this, order=1),
+    ]
+    if not ssh_this:
+        hosts.append(PveHostConfig(name="self", api_url="https://10.0.0.13:8006",
+                                   this_host=True, token_id="ups@pve!sd", token_secret="s4",
+                                   ups_ids=["a"]))
+    return AppConfig(
+        dry_run=False,
+        selftest_enabled=False,
+        thresholds=Thresholds(host_shutdown_timeout_s=5, on_battery_seconds=None,
+                              runtime_below_minutes=5, charge_below_percent=None,
+                              on_battery_low=False),
+        ups=[NutConfig(id="a", name="A", host="192.0.2.1", ups_name="ups",
+                       power_off=NutPowerOff(enabled=True, delay_s=180))],
+        hosts=hosts,
+    )
+
+
+def _nut_low(eng: Engine) -> None:
+    eng.ups_rt["a"].state = UpsState(reachable=True, answered=True,
+                                     last_poll=datetime.now(timezone.utc),
+                                     power_source="battery", runtime_remaining_min=3)
+
+
+@pytest.mark.asyncio
+async def test_mixed_an_ssh_this_host_goes_last_and_the_ups_power_off_follows_it(api):
+    async with FakeSshd() as sshd:
+        clock = _Clock(api, sshd)
+        io = _PowerRec()
+        eng = Engine(_power_cfg(sshd, ssh_this=True), io=io)
+        events = _recorder(eng)
+        _nut_low(eng)
+        clock.start()
+        await eng._evaluate()
+        await eng._evaluate()  # a second poll sends nothing more
+
+    assert io.order == ["pve01", "backup", "self", "power_off:a"]
+    assert [c for c, _ in clock.ssh] == [SSH_CMD]
+    assert len(api.posts()) == 2
+    assert _codes(events).count(EV.UPS_POWER_OFF_SENT.code) == 1
+
+
+@pytest.mark.asyncio
+async def test_mixed_an_ssh_this_host_that_fails_never_gets_the_ups_cut_under_it(api):
+    async with FakeSshd() as sshd:
+        clock = _Clock(api, sshd, reply=lambda cmd, stdin: Reply(1, "permission denied\n"))
+        io = _PowerRec()
+        eng = Engine(_power_cfg(sshd, ssh_this=True), io=io)
+        events = _recorder(eng)
+        for _ in range(MAX_SHUTDOWN_ATTEMPTS + 1):
+            _nut_low(eng)
+            await eng._evaluate()
+
+    assert "power_off:a" not in io.order
+    assert len(clock.ssh) == MAX_SHUTDOWN_ATTEMPTS
+    assert EV.HOST_SHUTDOWN_FAILED.code in _codes(events)
+    assert EV.UPS_POWER_OFF_SENT.code not in _codes(events)
+
+
+@pytest.mark.asyncio
+async def test_mixed_a_failing_ssh_host_costs_no_api_host_a_second_request(api):
+    """The SSH host fails every attempt. Each API host is asked exactly once all the same,
+    the SSH host is given up on loudly, and the UPS output is NOT cut under it."""
+    async with FakeSshd() as sshd:
+        clock = _Clock(api, sshd,
+                       reply=lambda cmd, stdin: Reply(1, "sudo: a password is required\n"))
+        io = _PowerRec()
+        cfg = _power_cfg(sshd, ssh_this=False)
+        eng = Engine(cfg, io=io)
+        events = _recorder(eng)
+        for _ in range(MAX_SHUTDOWN_ATTEMPTS + 1):
+            _nut_low(eng)
+            await eng._evaluate()
+
+    for ip in ("10.0.0.11", "10.0.0.20", "10.0.0.13"):
+        assert len(api.posts(ip)) == 1, ip
+    assert len(clock.ssh) == MAX_SHUTDOWN_ATTEMPTS
+    nas = eng.host_states[cfg.hosts[2].key]
+    assert nas["shutdown_state"] == "failed"
+    assert nas["shutdown_attempts"] == MAX_SHUTDOWN_ATTEMPTS
+    assert "a password is required" in nas["last_error"]
+    assert EV.HOST_SHUTDOWN_FAILED.code in _codes(events)
+    assert EV.UPS_POWER_OFF_WITHHELD.code in _codes(events)
+    assert "power_off:a" not in io.order
+
+
+@pytest.mark.asyncio
+async def test_mixed_an_ssh_command_that_never_finishes_is_sent_again_on_retry(
+        api, monkeypatch):
+    """Pinned on purpose (review R1): a command the server took but did not finish in
+    time counts as failed, like an API that took the POST and then timed out — so the
+    retry sends it again. Shutdown commands are idempotent; changing this is a decision."""
+    monkeypatch.setattr(targets, "DEADLINE_GRACE_S", 0.2)
+    async with FakeSshd() as sshd, FakeNis() as nis:
+        clock = _Clock(api, sshd, reply=lambda cmd, stdin: Reply(mode="hang"))
+        cfg = _mixed(sshd)
+        cfg.hosts = cfg.hosts[:2]  # pve01 + nas: no this_host, so one attempt per poll
+        cfg.thresholds.host_shutdown_timeout_s = 1
+        eng = Engine(cfg)
+        _recorder(eng)
+        await _low_into(eng, nis, clock)
+        await _poll_into(eng, nis, "low")
+
+    nas = eng.host_states[cfg.hosts[1].key]
+    assert nas["shutdown_attempts"] == 2
+    assert [c for c, _ in clock.ssh] == [SSH_CMD, SSH_CMD]
+    assert len(api.posts()) == 1
+
+
+@pytest.mark.asyncio
+async def test_mixed_mains_back_stops_every_retry(api):
+    async with FakeSshd() as sshd, FakeNis() as nis:
+        clock = _Clock(api, sshd, reply=lambda cmd, stdin: Reply(1, "nope\n"))
+        cfg = _mixed(sshd)
+        cfg.hosts = cfg.hosts[:2]
+        eng = Engine(cfg)
+        events = _recorder(eng)
+        await _low_into(eng, nis, clock)
+        for _ in range(3):
+            await _poll_into(eng, nis, "mains")
+
+    assert len(clock.ssh) == 1 and len(api.posts()) == 1
+    aborted = [e for e in events if e[0] == EV.HOST_SHUTDOWN_ABORTED.code]
+    # The failed SSH host is called out (CRITICAL: it never went down); pve01 did.
+    assert len(aborted) == 1 and aborted[0][3] == "critical"
+
+
+@pytest.mark.asyncio
+async def test_mixed_dry_run_reaches_no_wire_at_all(api):
+    async with FakeSshd() as sshd, FakeNis() as nis:
+        clock = _Clock(api, sshd)
+        cfg = _mixed(sshd)
+        cfg.dry_run = True
+        eng = Engine(cfg)
+        events = _recorder(eng)
+        await _low_into(eng, nis, clock)
+
+    assert api.requests == []
+    assert sshd.logins == [] and clock.ssh == []
+    assert _codes(events).count(EV.HOST_SHUTDOWN_DRY_RUN.code) == 4
+
+
+@pytest.mark.asyncio
+async def test_mixed_a_silent_ups_reaches_no_target(api):
+    """Fail safe: losing the UPS is an alarm, not an outage — for SSH as for the APIs."""
+    async with FakeSshd() as sshd:
+        clock = _Clock(api, sshd)
+        eng = Engine(_mixed(sshd))
+        _recorder(eng)
+        for _ in range(5):
+            eng.ups_rt["a"].state = UpsState(reachable=False, answered=False,
+                                             last_poll=datetime.now(timezone.utc),
+                                             error="timeout")
+            await eng._evaluate()
+
+    assert not eng.shutdown_triggered
+    assert api.requests == [] and sshd.logins == [] and clock.ssh == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_ids", [True, False])
+async def test_mixed_a_pve_node_and_an_ssh_host_of_one_name_keep_their_own_latch(
+        api, with_ids):
+    """Same name, different type — with stable ids, and in the old id-less form whose key
+    is "<type>:<name>". Sharing one latch would leave the second machine running."""
+    async with FakeSshd() as sshd, FakeNis() as nis:
+        clock = _Clock(api, sshd)
+        cfg = _estate()
+        pve = cfg.hosts[0]
+        twin = _ssh_host(sshd, name=pve.name, order=1)
+        if with_ids:
+            pve.id, twin.id = "pve01", "pve01-ssh"
+        cfg.hosts = [pve, twin]
+        assert pve.key != twin.key
+        eng = Engine(cfg)
+        _recorder(eng)
+        await _low_into(eng, nis, clock)
+        await _poll_into(eng, nis, "low")  # latched: nothing more
+
+    assert len(api.posts()) == 1 and [c for c, _ in clock.ssh] == [SSH_CMD]
+    assert eng.host_states[pve.key]["shutdown_state"] == "sent"
+    assert eng.host_states[twin.key]["shutdown_state"] == "sent"
+
+
+@pytest.mark.asyncio
+async def test_an_ssh_call_cut_off_by_the_hard_deadline_leaves_nothing_behind(monkeypatch):
+    """targets.shutdown()'s backstop cancels the SSH client in the middle of a command
+    (ssh.py's own floor of 1 s per step outlasts a 0.3 s budget). The cut must be on time,
+    leave no stray task error behind, and the same entry must work on the next call."""
+    monkeypatch.setattr(targets, "DEADLINE_GRACE_S", 0.2)
+    loop = asyncio.get_running_loop()
+    errors: list = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: errors.append(ctx))
+    try:
+        async with FakeSshd() as sshd:
+            sshd.respond = lambda cmd, stdin: Reply(mode="hang")
+            host = _ssh_host(sshd)
+            started = time.monotonic()
+            ok, msg = await targets.shutdown(host, timeout=0.3)
+            cut = time.monotonic() - started
+            sshd.respond = lambda cmd, stdin: Reply()
+            ok2, msg2 = await targets.shutdown(host, timeout=5)
+            await asyncio.sleep(0.3)
+        import gc
+        gc.collect()
+        await asyncio.sleep(0.05)
+    finally:
+        loop.set_exception_handler(previous)
+
+    assert not ok and "gave up" in msg
+    assert cut < 0.3 + 0.2 + 0.5
+    assert ok2, msg2
+    assert errors == [], errors
+
+
+class _RandIO(EngineIO):
+    """Targets that succeed or fail at random; records who was asked, in order."""
+
+    def __init__(self, rng: random.Random):
+        self.rng = rng
+        self.calls: list = []
+
+    async def shutdown(self, host, **kw):
+        self.calls.append(host)
+        return self.rng.random() < 0.7, "random"
+
+    async def notify(self, *a, **kw):
+        return None
+
+    def log_event(self, *a, **kw):
+        return None
+
+
+def _random_estate(rng: random.Random) -> list:
+    n = rng.randint(2, 6)
+    own = rng.choice([None, *range(n)])
+    hosts = []
+    for i in range(n):
+        common = dict(id=f"h{i}", name=f"h{i}", order=rng.randint(0, 3), ups_ids=["u"],
+                      this_host=(i == own))
+        kind = rng.choice(["pve", "pbs", "ssh"])
+        if kind == "pve":
+            hosts.append(PveHostConfig(api_url=f"https://10.0.0.{i}:8006",
+                                       token_id="a@pve!b", token_secret="s", **common))
+        elif kind == "pbs":
+            hosts.append(PbsHostConfig(api_url=f"https://10.0.1.{i}:8007",
+                                       token_id="a@pbs!b", token_secret="s", **common))
+        else:
+            hosts.append(SshHostConfig(host=f"10.0.2.{i}", username="u", **common))
+    return hosts
+
+
+@pytest.mark.asyncio
+async def test_stage_invariants_hold_for_random_mixed_estates(monkeypatch):
+    """Random PVE/PBS/SSH estates with random stages and this_host, random readings, and
+    targets failing at random. Whatever the mix, the shutdown rules hold."""
+    monkeypatch.setattr(engine_mod, "TRACE_FLUSH_S", 0)
+    rng = random.Random(20261220)
+    for seq in range(80):
+        hosts = _random_estate(rng)
+        io = _RandIO(rng)
+        cfg = AppConfig(dry_run=False, selftest_enabled=False, thresholds=Thresholds(**TH),
+                        ups=[ApcupsdConfig(id="u", host="x")], hosts=hosts)
+        eng = Engine(cfg, io=io)
+        _recorder(eng)
+        rt = eng.ups_rt["u"]
+        tried = {h.key: 0 for h in hosts}
+        demanded = False
+        for step in range(20):
+            kind, state = _random_reading(rng)
+            rt.state = state
+            sent_before = {h.key for h in hosts
+                           if eng.host_states.get(h.key, {}).get("shutdown_state") == "sent"}
+            io.calls = []
+            await eng._evaluate()
+            calls = io.calls
+            where = f"sequence {seq}, step {step}, {kind}, " + ", ".join(
+                f"{h.type}:{h.order}{'*' if h.this_host else ''}" for h in hosts)
+            demanded = demanded or rt.triggered or eng.shutdown_triggered
+            # J1: nothing goes out before a UPS demanded a shutdown.
+            if not demanded:
+                assert calls == [], where
+            # J2: this_host comes last whenever it is asked, and once.
+            own = [h for h in calls if h.this_host]
+            if own:
+                assert len(own) == 1 and calls[-1].this_host, where
+            # J3: a host is asked at most twice per sweep — the second time only as the
+            # retry right before this_host.
+            for h in hosts:
+                n = sum(1 for c in calls if c.key == h.key)
+                assert n <= (2 if own else 1), where
+            # J4: first attempts follow the stage order.
+            firsts, seen = [], set()
+            for c in calls:
+                if c.key not in seen and not c.this_host:
+                    seen.add(c.key)
+                    firsts.append(c.order)
+            assert firsts == sorted(firsts), where
+            # J5: a host that accepted is never asked again in the same episode.
+            assert not [c for c in calls if c.key in sent_before], where
+            # J6: never more than MAX_SHUTDOWN_ATTEMPTS per host and episode.
+            for h in hosts:
+                tried[h.key] += sum(1 for c in calls if c.key == h.key)
+                st = eng.host_states.get(h.key, {})
+                if st.get("shutdown_attempts") is None:
+                    tried[h.key] = 0  # episode over: state cleared
+                assert tried[h.key] <= MAX_SHUTDOWN_ATTEMPTS, where

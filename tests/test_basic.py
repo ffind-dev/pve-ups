@@ -11612,3 +11612,100 @@ def test_the_shutdown_budget_counts_the_trace_flush_before_the_own_stage():
     plain = shutdown_budget(cfg).host_s
     cfg.hosts[0].this_host = True
     assert shutdown_budget(cfg).host_s == plain + int(TRACE_FLUSH_S + 0.999)
+
+
+# --- mixed estate: SSH targets next to a PVE cluster ------------------------------
+# The cluster code only ever looks at PveHostConfig. These pin that an SSH target in the
+# same stage as cluster nodes is neither held back with them, prepared, nor pulled into a
+# site decision — it follows its own UPS, whatever the cluster does.
+def _ssh_target(name, ups, order=0):
+    from app.config import SshHostConfig
+
+    return SshHostConfig(name=name, host="10.0.0.40", username="u", ups_ids=[ups],
+                         order=order)
+
+
+@pytest.mark.asyncio
+async def test_a_cluster_prepared_once_with_an_ssh_host_in_its_stage(monkeypatch):
+    srv = _CephServer()
+    eng = _outage_cluster_engine(monkeypatch, srv, nodes=2)
+    eng.cfg.hosts.append(_ssh_target("nas", "u", order=1))
+    fired = _fire_recorder(eng)
+    await eng._evaluate()
+
+    # Within a stage by name (ordered_hosts), so "nas" before "pve01" in stage 1.
+    assert [n for n, _ in fired] == ["nas", "pve01", "pve02"]
+    assert _disarms(srv) == 1
+    assert srv.armed == "disarmed"
+
+
+@pytest.mark.asyncio
+async def test_abort_on_prep_failure_holds_the_cluster_back_but_not_an_ssh_host(monkeypatch):
+    srv = _CephServer(disarm_works=False)
+    eng = _outage_cluster_engine(monkeypatch, srv, abort=True)
+    eng.cfg.hosts.append(_ssh_target("nas", "u", order=1))
+    events = _notify_recorder(eng)
+    fired = _fire_recorder(eng)
+    await eng._evaluate()
+
+    assert [n for n, _ in fired] == ["nas"], "only the cluster is held back"
+    assert any("shutdown aborted" in s for s, _, _ in events)
+
+
+@pytest.mark.asyncio
+async def test_site_failover_leaves_ssh_hosts_to_their_own_ups(monkeypatch):
+    srv = _site_srv()
+    eng = _site_engine(monkeypatch, srv)
+    eng.cfg.hosts += [_ssh_target("nas-a", "a", order=9), _ssh_target("nas-b", "b", order=9)]
+    fired = _fire_recorder(eng)
+    await eng._evaluate()
+
+    assert [n for n, _ in fired] == ["pve01", "pve02", "nas-a"]
+    assert _disarms(srv) == 0
+    assert eng.cluster_episode_mode == {"prod": "partial"}
+
+
+@pytest.mark.asyncio
+async def test_site_failover_full_shutdown_leaves_an_ssh_host_on_mains_running(monkeypatch):
+    srv = _site_srv(offline=("pve04",))
+    eng = _site_engine(monkeypatch, srv)
+    eng.cfg.hosts += [_ssh_target("nas-a", "a", order=9), _ssh_target("nas-b", "b", order=9)]
+    fired = _fire_recorder(eng)
+    await eng._evaluate()
+
+    assert [n for n, _ in fired] == ["pve01", "pve02", "pve03", "pve04", "nas-a"]
+    assert _disarms(srv) == 1
+    assert eng.cluster_episode_mode == {"prod": "full"}
+
+
+def _js_host_row(**kw):
+    """A PVE host exactly as app.js hostFromRow() posts it: every field of every type."""
+    row = {"id": "", "name": "pve01", "type": "pve", "api_url": "https://pve:8006",
+           "method": "api_token", "token_id": "ups@pve!x", "token_secret": "s",
+           "verify_tls": False, "this_host": False, "order": 0, "enabled": True,
+           "ups_ids": [], "ups_policy": "all", "cluster": False,
+           "cluster_shutdown_all": False, "cluster_ceph": False,
+           "cluster_guest_stop": False, "cluster_ha_disarm": True, "cluster_site": "",
+           "host": "", "port": 22, "username": "", "auth": "key",
+           "private_key": "**********", "public_key": "", "password": "**********",
+           "host_key": "", "sudo": "none", "command_preset": "systemd", "command": ""}
+    row.update(kw)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_the_pve_host_test_answers_as_before_with_every_field_app_js_sends(
+        _import_target, monkeypatch):
+    """Since the SSH target, the form sends the SSH fields on PVE cards too. The PVE test
+    must answer exactly as it did for the lean payload — the new keys neutral."""
+    main, _ = _import_target
+    _fake_host_and_cluster(monkeypatch)
+    lean = await main.api_test_host(_host_payload(cluster=False))
+    full = await main.api_test_host(_js_host_row())
+
+    before = ("ok", "message", "has_power_mgmt", "node_state", "cluster", "node_check")
+    assert lean["ok"] is True
+    assert {k: full[k] for k in before} == {k: lean[k] for k in before}
+    assert full["power_mgmt_verifiable"] is True
+    assert (full["host_key_offer"], full["host_key_fingerprint"], full["public_key"],
+            full["authorized_keys"], full["hard_command"]) == ("", "", "", "", False)

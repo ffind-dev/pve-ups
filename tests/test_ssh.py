@@ -753,3 +753,155 @@ async def test_the_status_endpoints_take_a_mixed_estate(monkeypatch):
     body = json.loads(health.body) if hasattr(health, "body") else health
     assert any(h["id"] == "nas" for h in status["hosts"])
     assert body["hosts_total"] == 3
+
+
+# =========================================================================================
+# Status, health, endpoints, secrets — with an SSH entry next to the API targets
+# =========================================================================================
+def _body(resp) -> dict:
+    return json.loads(resp.body) if hasattr(resp, "body") else resp
+
+
+@pytest.mark.asyncio
+async def test_a_broken_ssh_host_changes_neither_the_health_status_nor_its_code(monkeypatch):
+    """As for the API targets: a host failing its self-test is reported in hosts_ok, never
+    by turning the appliance's own health red (that would page someone for a password)."""
+    async def api_ok(host, timeout=10, **kw):
+        return targets.TestResult(True, "ok", has_power_mgmt=True)
+
+    monkeypatch.setattr(proxmox, "test_connection", api_ok)
+    monkeypatch.setattr(pbs, "test_connection", api_ok)
+    async with FakeSshd() as sshd:
+        eng = Engine(_estate(sshd))
+        _recorder(eng)
+        monkeypatch.setattr(main, "engine", eng)
+        await eng._run_selftest(force_log=True)
+        good = await main.api_health()
+        sshd.accounts["ups"].keys.clear()
+        await eng._run_selftest(force_log=True)
+        bad = await main.api_health()
+
+    g, b = _body(good), _body(bad)
+    assert (g["hosts_ok"], g["hosts_selftest_ok"]) == (3, True)
+    assert (b["hosts_ok"], b["hosts_selftest_ok"]) == (2, False)
+    assert g["status"] == b["status"]
+    assert getattr(good, "status_code", 200) == getattr(bad, "status_code", 200)
+
+
+@pytest.mark.asyncio
+async def test_the_host_test_endpoint_logs_in_but_never_runs_the_command(monkeypatch):
+    """Through the endpoint, with the form's masked key reconciled from the stored entry,
+    against a key restricted to the shutdown command: still no session, no command."""
+    async with FakeSshd() as sshd:
+        h = _entry(sshd, ups_ids=[])
+        sshd.accounts["ups"].forced_command = "systemctl poweroff"
+        monkeypatch.setattr(main, "engine", Engine(AppConfig(hosts=[h]), sandbox=True))
+        form = json.loads(json.dumps(main._sanitized_config(main.engine.cfg)))["hosts"][0]
+        assert form["private_key"] == main.SECRET_PLACEHOLDER
+        res = await main.api_test_host(form)
+
+    assert res["ok"] is True and res["power_mgmt_verifiable"] is False
+    assert sshd.sessions == 0 and sshd.runs == []
+    assert res["authorized_keys"].startswith('restrict,command="systemctl poweroff" ')
+    assert res["host_key_offer"] == ""
+
+
+def test_the_ssh_endpoints_require_a_login(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(main, "engine", Engine(AppConfig(ui_password_hash="x")))
+    client = TestClient(main.app)
+    assert client.post("/api/ssh/keygen", json={"name": "x"}).status_code == 401
+    assert client.post("/api/test/host", json={"type": "ssh"}).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_no_ssh_secret_reaches_any_record(monkeypatch):
+    """Login password, sudo password and private key: never in an event (log, webhook),
+    the status page, the settings page or the outage trace — not even when the server's
+    error text is about exactly that password."""
+    from app import trace
+
+    async with FakeSshd() as sshd:
+        sshd.accounts["ups"] = Account(password="login-pw-123")
+        by_key = _entry(sshd, sudo="password", password="sudo-pw-456", ups_ids=["u"])
+        by_pw = SshHostConfig(id="pw", name="pw", host="127.0.0.1", port=sshd.port,
+                              username="ups", auth="password", password="login-pw-123",
+                              host_key=sshd.public_host_key(), ups_ids=["u"])
+        sshd.respond = lambda cmd, stdin: Reply(1, "sudo: 1 incorrect password attempt\n")
+        cfg = AppConfig(dry_run=False, ups=[SnmpConfig(id="u", name="U", host="10.0.0.1")],
+                        hosts=[by_key, by_pw], thresholds=Thresholds(runtime_below_minutes=5))
+        eng = Engine(cfg)
+        events = _recorder(eng)
+        await eng._run_selftest(force_log=True)
+        for _ in range(MAX_SHUTDOWN_ATTEMPTS):
+            eng.ups_rt["u"].state = _low()
+            await eng._evaluate()
+        eng._trace_tick()
+        await eng._trace_flush(2)
+        monkeypatch.setattr(main, "engine", eng)
+        status = await main.api_status()
+        page = main._sanitized_config(cfg)
+        assert any(r.stdin.startswith("sudo-pw-456") for r in sshd.runs)  # it was used
+
+    key_line = by_key.private_key.get_secret_value().splitlines()[1]
+    haystack = json.dumps([events, eng.snapshot(), status, page], default=str)
+    trace_bytes = trace.TRACE_PATH.read_bytes() if trace.TRACE_PATH.exists() else b""
+    for secret in ("login-pw-123", "sudo-pw-456", key_line):
+        assert secret not in haystack, secret
+        assert secret.encode() not in trace_bytes, secret
+    assert any(e[0] == EV.HOST_SHUTDOWN_FAILED.code for e in events)
+
+
+@pytest.mark.asyncio
+async def test_two_api_hosts_sharing_a_url_are_named_without_tripping_over_an_ssh_entry():
+    """The duplicate-URL hint reads api_url off the hosts it names. An SSH entry has none:
+    it must be skipped, not read — that hint runs at startup and in every self-test."""
+    cfg = AppConfig(hosts=[
+        PveHostConfig(id="a", name="pve01", api_url="https://10.0.0.11:8006",
+                      token_id="t@pve!x", token_secret="s"),
+        PveHostConfig(id="b", name="pve02", api_url="https://10.0.0.11:8006/",
+                      token_id="t@pve!x", token_secret="s"),
+        SshHostConfig(id="nas", name="nas", host="10.0.0.11", username="u"),
+    ])
+    eng = Engine(cfg, sandbox=True)
+    events = _recorder(eng)
+    await eng._warn_about_duplicate_api_urls()
+    shared = [e for e in events if e[0] == EV.HOSTS_SHARE_API_URL.code]
+    assert len(shared) == 1
+    assert "pve01, pve02" in shared[0][2] and "nas" not in shared[0][2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gap", [
+    {"command_preset": "custom", "command": ""},
+    {"username": ""},
+    {"auth": "password", "password": ""},
+])
+async def test_an_incomplete_entry_is_not_even_logged_in(gap):
+    """Defence in depth inside the client: an entry missing a piece is refused before any
+    connection. Without a command, a login would open a session anyway — and behind a key
+    restricted to the shutdown command, ANY session is the shutdown."""
+    async with FakeSshd() as sshd:
+        sshd.accounts.setdefault("ups", Account()).forced_command = "systemctl poweroff"
+        h = _entry(sshd, **gap)
+        ok, msg = await ssh.shutdown_node(h, 5)
+    assert not ok and msg.startswith("Not sent:")
+    assert sshd.logins == [] and sshd.sessions == 0 and sshd.runs == []
+
+
+@pytest.mark.asyncio
+async def test_a_connect_timeout_reports_the_time_it_took_not_the_budget(monkeypatch):
+    """Seen in the lab: a powered-off machine gave up after the 10 s connect timeout while
+    the message said "within 30s" — the shutdown budget, not what happened."""
+    monkeypatch.setattr(ssh, "CONNECT_TIMEOUT_S", 1)
+    server, port, never = await silent_tcp_server()
+    try:
+        h = SshHostConfig(name="x", host="127.0.0.1", port=port, username="u",
+                          private_key=ssh.generate_key_pair()[0],
+                          host_key=" ".join(ssh.generate_key_pair()[1].split()[:2]))
+        ok, msg = await ssh.shutdown_node(h, 30)
+    finally:
+        never.set()
+        server.close()
+    assert not ok and msg in ("No answer within 1s.", "No answer within 2s."), msg
