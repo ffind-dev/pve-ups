@@ -1,0 +1,54 @@
+# Shape after the SSH target arrived: an SSH entry next to the API targets, every SSH
+# option set once, plus values the validators must pull back into range.
+configured: true
+dry_run: false
+ups:
+  - {id: ups1, name: Main, type: snmp, host: 10.0.0.9, community: pub}
+hosts:
+  - id: nas
+    type: ssh
+    name: nas01
+    host: 10.0.0.30
+    port: 2222
+    username: upsshutdown
+    auth: key
+    private_key: |
+      -----BEGIN OPENSSH PRIVATE KEY-----
+      b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+      QyNTUxOQAAACDfixtureFixtureFixtureFixtureFixtureFixtureAAAAA=
+      -----END OPENSSH PRIVATE KEY-----
+    public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN+fixture pve-ups-nas01
+    host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB4nfixture
+    sudo: password
+    password: sudo-pass
+    command_preset: systemd
+    ups_ids: [ups1]
+    order: 1
+  - id: win
+    type: ssh
+    name: backup-win
+    host: 10.0.0.31
+    port: 0
+    username: Administrator
+    auth: password
+    password: win-pass
+    host_key: ecdsa-sha2-nistp256 AAAAE2VjZHNhfixture
+    command_preset: windows
+    sudo: nonsense
+  - id: odd
+    type: ssh
+    name: odd
+    host: 10.0.0.32
+    username: root
+    auth: certificate
+    command_preset: openrc
+    command: "rc-service local stop && poweroff"
+    enabled: false
+  - id: pve01
+    type: pve
+    name: pve01
+    api_url: https://10.0.0.11:8006
+    token_id: ups@pve!shutdown
+    token_secret: tok
+    this_host: true
+session_secret: "5555555555555555555555555555555555555555555555555555555555555555"

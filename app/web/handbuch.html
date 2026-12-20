@@ -192,7 +192,7 @@
         <li><a href="#was">Was ist PVE-UPS?</a></li>
         <li><a href="#voraussetzungen">Voraussetzungen</a></li>
         <li><a href="#installation">Installation &amp; Einrichtung</a></li>
-        <li><a href="#token">API-Token (VE und Backup Server)</a></li>
+        <li><a href="#token">Zugang zu den Hosts (API-Token, SSH)</a></li>
         <li><a href="#snmp">USV-Quellen</a></li>
         <li><a href="#logik">Funktion &amp; Logik</a></li>
         <li><a href="#failsafe">Fail-safe &amp; Sonderfälle</a></li>
@@ -232,7 +232,9 @@
           <li>Geordneter Shutdown der Hosts über ein <b>Proxmox API-Token</b> — kein
           Root-SSH nötig. Ziel können <b>Proxmox-VE</b>-Knoten (Recht
           <code>Sys.PowerMgmt</code>) oder ein <b>Proxmox Backup Server</b>
-          (<code>Sys.PowerManagement</code>) sein, je Host wählbar.</li>
+          (<code>Sys.PowerManagement</code>) sein, je Host wählbar — und jede andere
+          Maschine mit SSH-Server (Linux, NAS, BSD, Windows) über <b>SSH</b> mit einem
+          Shutdown-Befehl (Beta).</li>
           <li><b>Host↔USV-Zuordnung</b> mit Logik pro Host (UND/ODER) für redundante
           Netzteile bzw. aufgeteilte Last, inkl. Schaubild im Webinterface.</li>
           <li>Komplette Einrichtung über einen <b>Web-Wizard</b> mit Test-Buttons.</li>
@@ -270,12 +272,14 @@
           </li>
           <li>Netzwerkverbindung zwischen Appliance und USV-Quelle (Lesezugriff genügt:
           UDP 161 bei SNMP, TCP 3493 bei NUT, TCP 3551 bei apcupsd) sowie zur API der zu schützenden Ziele
-          (HTTPS, Port 8006 bei Proxmox VE, 8007 beim Proxmox Backup Server).</li>
+          (HTTPS, Port 8006 bei Proxmox VE, 8007 beim Proxmox Backup Server) bzw. bei
+          SSH-Zielen zu deren SSH-Port (meist TCP 22).</li>
         </ul>
         <p>Neben Proxmox-VE-Knoten lässt sich auch ein <b>Proxmox Backup Server</b>
-        herunterfahren — jeder Host-Eintrag hat dafür einen Typ. Die beiden unterscheiden
-        sich nur darin, wie sie angesprochen werden; alles Weitere (USV-Zuordnung,
-        UND/ODER-Logik, Reihenfolge, Schwellen) gilt für beide gleich. Siehe
+        herunterfahren — jeder Host-Eintrag hat dafür einen Typ — und über den Typ
+        <b>SSH</b> jede andere Maschine mit SSH-Server. Die Typen unterscheiden sich nur
+        darin, wie sie angesprochen werden; alles Weitere (USV-Zuordnung, UND/ODER-Logik,
+        Reihenfolge, Schwellen) gilt für alle gleich. Siehe
         <a href="#token">Abschnitt 4</a>.</p>
         <div class="callout warn">
           <span><b>PVE-UPS gehört in ein internes (Management-)Netz.</b> Die Appliance hält
@@ -363,11 +367,13 @@ curl -fsSL https://github.com/ffind-dev/pve-ups/releases/latest/download/install
       </section>
 
       <section class="card" id="token">
-        <h2 class="sec"><span class="n">4</span> API-Token anlegen</h2>
-        <p>Jeder Host-Eintrag authentifiziert sich mit einem API-Token — jederzeit
+        <h2 class="sec"><span class="n">4</span> Zugang zu den Hosts: API-Token oder SSH</h2>
+        <p>Jeder Proxmox-Host-Eintrag authentifiziert sich mit einem API-Token — jederzeit
         widerrufbar und ein Ersatz für den Root-SSH-Zugang. Welches Token anzulegen ist,
         hängt vom <b>Typ</b> des Eintrags ab, denn Proxmox VE und Proxmox Backup Server
-        nutzen unterschiedliche Token-Schemata und unterschiedliche Rechtenamen:</p>
+        nutzen unterschiedliche Token-Schemata und unterschiedliche Rechtenamen. Maschinen
+        ohne Proxmox-API werden stattdessen per SSH erreicht — siehe
+        <a href="#ssh">unten</a>.</p>
         <table>
           <thead><tr><th></th><th>Proxmox VE</th><th>Proxmox Backup Server</th></tr></thead>
           <tbody>
@@ -467,6 +473,84 @@ proxmox-backup-manager acl update /system/status Admin --auth-id 'ups@pbs!shutdo
           getrennten Management-Segment erreichbar) oder ihn kurze Ausfälle auf seiner
           eigenen USV-Laufzeit aussitzen lassen.</span>
         </div>
+
+        <h3 id="ssh">Jede Maschine per SSH <span class="pill warn">Beta</span></h3>
+        <p>Für alles, was kein Proxmox ist — ein Linux-Server beliebiger Distribution, ein
+        NAS, ein BSD-System, sogar Windows mit OpenSSH — den Typ <b>SSH</b> wählen. PVE-UPS
+        meldet sich an und führt <b>einen</b> Shutdown-Befehl aus. Alles Weitere
+        (USV-Zuordnung, UND/ODER-Logik, Reihenfolge, Schwellen, Selbsttest) funktioniert
+        genau wie bei den Proxmox-Zielen.</p>
+        <p><b>Einrichtung</b> (Beispiel: Debian-Server mit systemd und sudo):</p>
+        <ol>
+          <li>Auf der Maschine einen Benutzer anlegen, der nur dafür da ist:
+<pre><code>useradd -m -s /bin/sh upsshutdown
+echo 'upsshutdown ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff' &gt; /etc/sudoers.d/pve-ups
+chmod 0440 /etc/sudoers.d/pve-ups</code></pre>
+          Der Pfad in der sudoers-Zeile muss der sein, den <code>command -v systemctl</code>
+          auf dieser Maschine ausgibt.</li>
+          <li>In PVE-UPS einen Host vom Typ <b>SSH</b> anlegen: Adresse, Port, Benutzer
+          <code>upsshutdown</code>, Anmeldung <b>Schlüsselpaar</b>, sudo <b>sudo ohne
+          Kennwort</b>, Shutdown-Befehl <b>systemd</b>. <b>„Schlüsselpaar erzeugen“</b>
+          drücken. Die Karte zeigt eine Zeile wie
+<pre><code>restrict,command="sudo -n systemctl poweroff" ssh-ed25519 AAAA… pve-ups-nas01</code></pre></li>
+          <li>Diese Zeile auf der Maschine in <code>~upsshutdown/.ssh/authorized_keys</code>
+          eintragen (Verzeichnis <code>0700</code>, Datei <code>0600</code>, beide im Besitz
+          des Benutzers).</li>
+          <li><b>„Testen“</b> drücken. Der erste Test meldet sich noch nicht an: Er zeigt den
+          <b>Fingerabdruck des Host-Keys</b> des Servers. Mit dem der Maschine vergleichen
+          (<code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>),
+          <b>„Host-Key bestätigen“</b> drücken, speichern und erneut testen — jetzt meldet
+          er <i>„SSH login works“</i>.</li>
+        </ol>
+        <p>Was das sicher macht:</p>
+        <ul>
+          <li><b>Ein Schlüsselpaar je Host, und der Schlüssel kann genau eine Sache.</b> Der
+          private Schlüssel entsteht auf der Appliance und verlässt sie nie (die
+          Einstellungsseite zeigt nur den öffentlichen Teil; ein Backup-Export enthält ihn,
+          wie die API-Token). Mit <code>restrict,command="…"</code> davor kann der Schlüssel
+          nichts außer dem Shutdown-Befehl — selbst ein abhandengekommener Schlüssel öffnet
+          keine Shell.</li>
+          <li><b>Der Host-Key ist festgepinnt.</b> An einen Server, dessen Schlüssel nicht
+          bestätigt ist, geht nichts, und ein geänderter Schlüssel (Neuinstallation oder etwas
+          anderes unter der Adresse) wird abgewiesen: kein Kennwort, kein Befehl. Der Test
+          bietet den neuen Schlüssel dann zur Bestätigung an.</li>
+          <li><b>Der Test führt nie einen Befehl aus.</b> Mit einem beschränkten Schlüssel
+          <i>ist</i> jeder Befehl der Shutdown — Test und regelmäßiger Selbsttest bauen daher
+          nur die Verbindung auf, prüfen den Host-Key und melden sich an. Ob das Konto die
+          Maschine wirklich herunterfahren darf, lässt sich so vorab nicht prüfen — einmal von
+          Hand als dieser Benutzer mit <code>sudo -n -l systemctl poweroff</code> prüfen; das
+          gibt den Befehl aus, wenn er erlaubt ist. Das Dashboard wertet eine funktionierende
+          Anmeldung als bestandenen Selbsttest.</li>
+          <li><b>Aus der Umgebung der Appliance wird nichts verwendet</b> — keine
+          <code>~/.ssh/config</code>, keine anderen Schlüssel, kein SSH-Agent. Nur, was im
+          Eintrag steht.</li>
+        </ul>
+        <p><b>Anmeldung mit Kennwort</b> geht ebenfalls (Anmeldung „Kennwort“), für Systeme,
+        die keine Schlüssel annehmen; das Festpinnen des Host-Keys schützt dann auch das
+        Kennwort. <b>sudo mit Kennwort</b> schickt das Kennwort über die Standardeingabe des
+        Befehls — nie über die Befehlszeile, wo andere Benutzer es sehen könnten.</p>
+        <p><b>Shutdown-Befehle.</b> Die Vorlagen decken die meisten Systeme ab:</p>
+        <table>
+          <thead><tr><th>Vorlage</th><th>Führt aus</th><th>Für</th></tr></thead>
+          <tbody>
+            <tr><td>systemd</td><td><code>systemctl poweroff</code></td><td>fast jedes aktuelle Linux</td></tr>
+            <tr><td>poweroff</td><td><code>poweroff</code></td><td>BusyBox, Alpine, viele NAS-Systeme</td></tr>
+            <tr><td>SysV / BSD</td><td><code>shutdown -h now</code></td><td>ältere Linux-Systeme, FreeBSD und andere BSDs</td></tr>
+            <tr><td>Windows (OpenSSH)</td><td><code>shutdown /s /t 0</code></td><td>Windows mit OpenSSH-Server</td></tr>
+          </tbody>
+        </table>
+        <p>Mit sudo wird <code>sudo -n</code> bzw. <code>sudo -S</code> vorangestellt. Für
+        alles andere <b>„Eigener Befehl …“</b> wählen: Genau der wird ausgeführt. Er muss die
+        Maschine <b>geordnet</b> herunterfahren und zurückkehren. Ein Befehl, der nach hartem
+        Ausschalten aussieht (<code>poweroff -f</code>, <code>--force</code>, SysRq,
+        <code>ipmitool … power off</code>), wird angenommen, aber Formular und Test warnen —
+        Dienste und Dateisysteme würden nicht sauber beendet.</p>
+        <p><b>Wann gilt ein Shutdown als gesendet?</b> Wenn der Befehl mit Exit-Status 0
+        endet — oder wenn die Maschine die Verbindung schließt, nachdem sie ihn angenommen
+        hat; so antworten viele Systeme, während sie herunterfahren. Jeder andere
+        Exit-Status ist ein Fehler, wird mit dem Anfang der Fehlermeldung gemeldet (etwa
+        <i>„sudo: a password is required“</i>) und wiederholt wie ein fehlgeschlagener
+        API-Aufruf.</p>
       </section>
 
       <section class="card" id="snmp">
@@ -1777,6 +1861,12 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         vorherige Fassung ausliefern. War ein Tab während des Neustarts geöffnet, erscheint
         oben ein Hinweis mit der Schaltfläche <b>„Neu laden“</b>; bis dahin läuft dort noch
         die alte Oberfläche.</p>
+        <p>Vor jedem Update wird die Konfiguration nach
+        <code>/etc/pve-usv/config.yaml.pre-&lt;vorherige Version&gt;</code> kopiert. Eine
+        ältere Version lehnt eine Konfiguration ab, die einen Host-Typ nennt, den sie noch
+        nicht kennt — etwa einen SSH-Host —, und startet nicht. Wer auf eine ältere Version
+        zurück will, entfernt solche Hosts vorher oder stellt nach der Installation der
+        älteren Version diese Kopie als <code>config.yaml</code> wieder her.</p>
         <p class="muted">Hinweis: Die Zeitzone (Abschnitt System, z.B. <code>Europe/Berlin</code>)
         sollte gesetzt werden, da der Container sonst in UTC läuft. Die
         <b>Selbsttest-Startzeit</b> gilt in dieser lokalen Zeit; nach dem Setzen der
@@ -1787,7 +1877,9 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
         <p>Die Appliance prüft selbstständig je Host, ob API-Token und das jeweilige
         Power-Management-Recht noch funktionieren — <code>Sys.PowerMgmt</code> bei Proxmox
         VE, <code>Sys.PowerManagement</code> beim Backup Server —, damit abgelaufene oder
-        zurückgezogene Zugangsdaten lange vor dem Ernstfall auffallen. Gesteuert wird das
+        zurückgezogene Zugangsdaten lange vor dem Ernstfall auffallen. Bei einem SSH-Host
+        prüft sie Host-Key und Anmeldung; den Befehl selbst führt die Prüfung nie aus (siehe
+        <a href="#ssh">Abschnitt 4</a>). Gesteuert wird das
         über zwei Einstellungen im Abschnitt <i>System</i>: eine <b>Startzeit</b> (volle
         Stunde) und ein <b>Intervall</b> von 15 Minuten bis 24 Stunden. Beide zusammen
         ergeben feste Tageszeiten: Startzeit 09:00 mit 6-Stunden-Intervall bedeutet 09:00,
@@ -1909,6 +2001,21 @@ volumes:
         <code>Sys.PowerManagement</code> nicht bestätigt werden konnte, fehlt die ACL am
         Benutzer, am Token oder an beidem — siehe <a href="#token-pbs">Abschnitt 4</a>. Auch
         prüfen, ob die API-URL Port <b>8007</b> nutzt.</p>
+        <h3>SSH: „The server's host key does NOT match“</h3>
+        <p>Die Maschine zeigt einen anderen Host-Key als den bestätigten. Nach einer
+        Neuinstallation ist das zu erwarten: den Fingerabdruck aus dem Test mit dem der
+        Maschine vergleichen (<code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>),
+        bestätigen und speichern. Wurde nichts neu installiert, erst klären, was unter dieser
+        Adresse antwortet, bevor irgendetwas bestätigt wird — bis dahin wird dorthin nichts
+        gesendet.</p>
+        <h3>SSH: Der Test klappt, der Shutdown scheitert mit Exit-Status 1</h3>
+        <p>Die Anmeldung funktioniert, der Befehl ist nicht erlaubt. Meist liegt es an sudo:
+        <i>„a password is required“</i> heißt, es gibt keine NOPASSWD-Regel für genau diesen
+        Befehl — der Pfad in der sudoers-Zeile muss zu dem passen, was ausgeführt wird
+        (<code>command -v systemctl</code>), und die sudo-Option auf der Karte zur Regel.
+        Als dieser Benutzer gibt <code>sudo -n -l systemctl poweroff</code> den Befehl aus,
+        wenn er erlaubt ist. Die Fehlermeldung des gescheiterten Versuchs steht im
+        Ereignisprotokoll.</p>
         <h3>Update bleibt in der Warteschlange</h3>
         <p>Bleibt ein hochgeladenes Update bei „⏳ In Warteschlange" stehen, ist der
         Queue-Drainer auf dieser Instanz nicht aktiv. Das passiert einmalig bei Boxen, die aus

@@ -374,6 +374,22 @@ def selftest_slot(now_local: datetime, hour: int, interval_min: int) -> datetime
     return now_local.replace(second=0, microsecond=0) - timedelta(minutes=elapsed)
 
 
+def host_check_ok(state: dict) -> bool:
+    """Whether a host's last self-test confirmed it — the ONE definition of that.
+
+    Credentials ok, and the power-management privilege confirmed. Where that privilege
+    cannot be checked without actually shutting down (SSH: ``power_mgmt_verifiable`` is
+    False) a successful login is all there is to confirm, and it counts. For the API
+    targets this is exactly ``credentials_ok and power_mgmt_ok``, as it always was. A host
+    never tested has neither and is not ok.
+    """
+    if not state.get("credentials_ok"):
+        return False
+    if state.get("power_mgmt_verifiable") is False:
+        return True
+    return bool(state.get("power_mgmt_ok"))
+
+
 @dataclass
 class _UpsRuntime:
     """Per-UPS runtime state (one instance per configured UPS, keyed by the UPS id)."""
@@ -2232,12 +2248,7 @@ class Engine:
         self._disarm_unsupported_warned.clear()
         await self._run_selftest(force_log=True)
         hosts = self.cfg.ordered_hosts()
-        ok = sum(
-            1
-            for h in hosts
-            if self.host_states.get(h.key, {}).get("credentials_ok")
-            and self.host_states.get(h.key, {}).get("power_mgmt_ok")
-        )
+        ok = sum(1 for h in hosts if host_check_ok(self.host_states.get(h.key, {})))
         msg = f"{ok} of {len(hosts)} hosts ok"
         if self.cluster_states:
             msg += f", {len(self.cluster_states)} cluster(s) checked"
@@ -2521,13 +2532,18 @@ class Engine:
             # Keep the outcome per host: it is what /api/status and /api/health report,
             # so a credential that broke months before an outage is visible on the
             # dashboard instead of only in the event log.
-            host_ok = result.ok and result.has_power_mgmt and self._node_name_ok(
+            # An SSH target cannot show its privilege without shutting down: there the
+            # answer is "not checkable" (None), never a missing privilege.
+            verifiable = getattr(result, "power_mgmt_verifiable", True) is not False
+            power_ok = result.has_power_mgmt if verifiable else None
+            host_ok = result.ok and (power_ok if verifiable else True) and self._node_name_ok(
                 host, result.node_state
             )
             self.host_states.setdefault(host.key, {}).update(
                 {
                     "credentials_ok": result.ok,
-                    "power_mgmt_ok": result.has_power_mgmt,
+                    "power_mgmt_ok": power_ok,
+                    "power_mgmt_verifiable": verifiable,
                     "node_state": result.node_state,
                     "last_test_at": _now().isoformat(),
                     "last_test_error": None if host_ok else result.message,
@@ -4951,6 +4967,8 @@ class Engine:
                     # Last self-test outcome (None until the first run).
                     "credentials_ok": st.get("credentials_ok"),
                     "power_mgmt_ok": st.get("power_mgmt_ok"),
+                    # False for SSH: power_mgmt_ok is then "not checkable", not "missing".
+                    "power_mgmt_verifiable": st.get("power_mgmt_verifiable"),
                     # Member of proxmox.NODE_STATES; None until anything checked. "ok"
                     # and "unverified" are both fine, the rest is a misnamed entry.
                     "node_state": st.get("node_state"),

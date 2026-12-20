@@ -37,6 +37,11 @@ class TestResult:
     # field rather than part of ``ok`` because the two answer different questions — the
     # credentials can be perfect while the name points at nothing.
     node_state: str = "unverified"
+    # Whether ``has_power_mgmt`` is an answer at all. False for a target that cannot tell
+    # without shutting down (SSH): there it is not a verdict, and the self-test must not
+    # read it as a missing privilege. True for every API target, so nothing changes
+    # there. Last, so the positional order of the fields above stays as it was.
+    power_mgmt_verifiable: bool = True
 
 
 @dataclass

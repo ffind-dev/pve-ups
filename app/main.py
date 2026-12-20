@@ -47,6 +47,7 @@ from .config import (
     HostConfig,
     PveHostConfig,
     SnmpConfig,
+    SshHostConfig,
     UpsBase,
     WebhookConfig,
     _to_serialisable,
@@ -58,11 +59,11 @@ from .config import (
     migrate_history_default,
     save_config,
 )
-from .engine import Engine, _hostname
+from .engine import Engine, _hostname, host_check_ok
 from .events import EV
 # ``cluster`` and ``proxmox`` are PVE-specific on purpose: both back wizard checks
 # that only exist for a Proxmox VE node. Shutdowns still go through ``targets``.
-from . import cluster, history, notify, proxmox, simulate, sources, targets, trace
+from . import cluster, history, notify, proxmox, simulate, sources, ssh, targets, trace
 
 log = logging.getLogger("pve-usv")
 
@@ -322,7 +323,7 @@ async def api_health():
     host_list = snap["hosts"]
     # A shutdown target counts as ok once the self-test confirmed both its credentials
     # and its power-management privilege; hosts never tested yet count as neither.
-    hosts_ok = sum(1 for h in host_list if h["credentials_ok"] and h["power_mgmt_ok"])
+    hosts_ok = sum(1 for h in host_list if host_check_ok(h))
     # Node names that provably do not match the API behind them. Reported separately from
     # hosts_ok because the two differ in consequence: with one API URL per entry the
     # shutdown addresses the node directly and a wrong name is only a misleading label.
@@ -507,14 +508,93 @@ def _host_lookups(hosts: list) -> tuple[dict, dict]:
 
 
 def _reconcile_host_secrets(host_entry: dict, old: Optional[HostConfig]) -> None:
-    """Carry over unchanged (masked) per-host secrets, in place."""
+    """Carry over unchanged (masked) per-host secrets, in place.
+
+    ValueError for an SSH entry whose key cannot be used (see _prepare_ssh_entry); the
+    callers turn it into a 400.
+    """
     model = _host_model(host_entry)
+    new_key = False
+    if model is SshHostConfig:
+        _resolve_generated_key(host_entry)
+        # Whether the form brings a key of its own (generated or pasted) rather than
+        # keeping the stored one — only such a key is refused when it cannot be used.
+        new_key = host_entry.get("private_key") not in ("", None, SECRET_PLACEHOLDER)
     for fld, default in model.secret_fields().items():
         # Only reuse the stored secret while the entry is still the same target type —
         # repointing a host from PVE to PBS must not inherit the old token.
         keep = old is not None and isinstance(old, model)
         old_secret = getattr(old, fld).get_secret_value() if keep else default
         host_entry[fld] = _reconcile_secret(host_entry.get(fld), old_secret)
+    if model is SshHostConfig:
+        _derive_public_key(host_entry, strict=new_key)
+
+
+# --- SSH keys ----------------------------------------------------------------------------
+# A key pair generated for an SSH entry that has not been saved yet. The private half stays
+# here — the browser gets a reference ("@generated:<ref>") and the public half only, and
+# the reference is swapped for the key when the entry is saved or tested. Kept in memory:
+# a restart between "generate" and "save" means generating again, which the save says.
+_GENERATED_PREFIX = "@generated:"
+_PENDING_SSH_KEYS: dict[str, tuple[str, float]] = {}
+PENDING_SSH_KEY_TTL_S = 24 * 3600
+PENDING_SSH_KEY_MAX = 64
+
+
+def _remember_generated_key(private_key: str) -> str:
+    now = time.monotonic()
+    for ref, (_key, at) in list(_PENDING_SSH_KEYS.items()):
+        if now - at > PENDING_SSH_KEY_TTL_S:
+            del _PENDING_SSH_KEYS[ref]
+    while len(_PENDING_SSH_KEYS) >= PENDING_SSH_KEY_MAX:
+        del _PENDING_SSH_KEYS[next(iter(_PENDING_SSH_KEYS))]
+    ref = secrets.token_urlsafe(18)
+    _PENDING_SSH_KEYS[ref] = (private_key, now)
+    return ref
+
+
+def _resolve_generated_key(host_entry: dict) -> None:
+    value = host_entry.get("private_key")
+    if not (isinstance(value, str) and value.startswith(_GENERATED_PREFIX)):
+        return
+    found = _PENDING_SSH_KEYS.get(value[len(_GENERATED_PREFIX):])
+    if found is None:
+        raise ValueError(
+            f"the SSH key generated for '{host_entry.get('name') or '?'}' is no longer "
+            f"available (the appliance restarted in between) - generate a new one"
+        )
+    host_entry["private_key"] = found[0]
+
+
+def _derive_public_key(host_entry: dict, strict: bool) -> None:
+    """Fill in public_key from the (reconciled) private key; "" without one.
+
+    Derived, never taken from the form: what is shown for authorized_keys must be the
+    half of the key the appliance will actually log in with.
+
+    ``strict``: the key came with this request (generated or pasted), and one that cannot
+    be used is refused right here. A STORED key that cannot be read (a hand-edited file)
+    is left as it is instead: refusing it would block every save of the settings page,
+    including the one that fixes something else, and the test and the self-test already
+    report the entry loudly.
+    """
+    private = host_entry.get("private_key")
+    if not isinstance(private, str) or not private.strip():
+        host_entry["public_key"] = ""
+        return
+    label = str(host_entry.get("name") or host_entry.get("id") or "host")
+    try:
+        derived = ssh.public_key_of(private, comment=f"pve-ups-{label}")
+    except ValueError as exc:
+        if strict:
+            raise ValueError(f"SSH key of '{host_entry.get('name') or '?'}': {exc}") from None
+        return
+    # Keep the line as it is while it names the same key: only its comment could differ
+    # (a renamed entry), and the line already copied into authorized_keys should stay
+    # the one shown — and saving an unchanged form should change nothing.
+    given = host_entry.get("public_key")
+    same = isinstance(given, str) and given.split()[:2] == derived.split()[:2]
+    host_entry["public_key"] = given.strip() if same else derived
 
 
 def _reconcile_webhook_secrets(hook: dict, old: Optional[WebhookConfig]) -> None:
@@ -1092,8 +1172,9 @@ async def api_test_host(incoming: dict):
     # Felt here first: accepting the node name this very endpoint suggests changes the
     # name, and matching on it would answer "Authentication failed" for a valid token.
     incoming = dict(incoming)
-    _reconcile_host_secrets(incoming, _find_host(incoming, *_host_lookups(engine.cfg.hosts)))
     try:
+        _reconcile_host_secrets(
+            incoming, _find_host(incoming, *_host_lookups(engine.cfg.hosts)))
         host = _host_model(incoming).model_validate(incoming)
     except Exception as exc:  # noqa: BLE001 - validation error -> 400
         raise HTTPException(status_code=400, detail=f"Invalid host settings: {exc}")
@@ -1130,6 +1211,33 @@ async def api_test_host(incoming: dict):
         # None for non-PVE targets; "readable": false means the API would not name its
         # nodes, which is explicitly NOT a verdict on the configured name.
         "node_check": node_check,
+        # False for SSH: has_power_mgmt is then "cannot be checked", not "missing".
+        "power_mgmt_verifiable": result.power_mgmt_verifiable,
+        # SSH only (empty otherwise): the server's key when none is confirmed yet or it
+        # changed — what the form offers to confirm — and the authorized_keys line.
+        "host_key_offer": getattr(result, "host_key_offer", ""),
+        "host_key_fingerprint": getattr(result, "host_key_fingerprint", ""),
+        "public_key": host.public_key if isinstance(host, SshHostConfig) else "",
+        "authorized_keys": (
+            ssh.authorized_keys_line(host) if isinstance(host, SshHostConfig) else ""
+        ),
+        "hard_command": isinstance(host, SshHostConfig) and host.hard_command,
+    }
+
+
+@app.post("/api/ssh/keygen", dependencies=[Depends(require_auth)])
+async def api_ssh_keygen(incoming: dict):
+    """A new key pair for one SSH entry. Answers with the public half and a reference.
+
+    The private half stays on the appliance (see _PENDING_SSH_KEYS) and reaches the
+    configuration only when the entry is saved with that reference.
+    """
+    name = str((incoming or {}).get("name") or "host")
+    private, public = ssh.generate_key_pair(comment=f"pve-ups-{name}")
+    return {
+        "private_key": _GENERATED_PREFIX + _remember_generated_key(private),
+        "public_key": public,
+        "fingerprint": ssh.fingerprint(public),
     }
 
 
@@ -1363,8 +1471,9 @@ async def api_cluster_guests(incoming: dict):
     """
     assert engine is not None
     incoming = dict(incoming)
-    _reconcile_host_secrets(incoming, _find_host(incoming, *_host_lookups(engine.cfg.hosts)))
     try:
+        _reconcile_host_secrets(
+            incoming, _find_host(incoming, *_host_lookups(engine.cfg.hosts)))
         host = _host_model(incoming).model_validate(incoming)
     except Exception as exc:  # noqa: BLE001 - validation error -> 400
         raise HTTPException(status_code=400, detail=f"Invalid host settings: {exc}")

@@ -31,6 +31,11 @@ dependencies = [
     # cryptography 49 deprecates and announces for removal — an uncapped upgrade would
     # silently break SNMPv3 privacy again. Lift the cap once pysnmp moved to decrepit.
     "cryptography>=43,<50",
+    # SSH shutdown target. Pure Python on top of the cryptography above, so no new
+    # compiled code (arm/v7 Docker build). Imported only when an SSH target is used
+    # (app/ssh.py): an update whose pip step could not fetch it costs the SSH targets,
+    # never the appliance.
+    "asyncssh>=2.14,<3",
     "pydantic>=2.6",
     "pyyaml>=6.0",
     "passlib[argon2]>=1.7",  # UI password hashing

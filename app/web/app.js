@@ -695,8 +695,33 @@ const SNMP_MIBS = [["auto", t("mib.auto")], ["rfc1628", t("mib.rfc1628")], ["apc
   ["cyberpower", t("mib.cyberpower")]];
 const DEFAULT_PORTS = { snmp: 161, nut: 3493, apcupsd: 3551 };
 // Must match config.HostType; tests/test_i18n.py keeps the labels in both dictionaries.
-const HOST_TYPES = [["pve", t("htype.pve")], ["pbs", t("htype.pbs")]];
+const HOST_TYPES = [["pve", t("htype.pve")], ["pbs", t("htype.pbs")], ["ssh", t("htype.ssh")]];
+// API targets only: the port the URL is switched to when the type changes. SSH has no URL.
 const HOST_DEFAULT_PORTS = { pve: 8006, pbs: 8007 };
+// The command each SSH preset runs — the same table as config.SSH_COMMAND_PRESETS
+// (tests/test_ssh.py keeps them equal). "custom" runs the card's own command.
+const SSH_PRESETS = {
+  systemd: "systemctl poweroff",
+  poweroff: "poweroff",
+  shutdown: "shutdown -h now",
+  windows: "shutdown /s /t 0",
+};
+// Hard power-offs rather than shutdowns: the form warns while typing. The same list as
+// config.SSH_HARD_PATTERNS (tests/test_ssh.py), so the backend and the form agree.
+const SSH_HARD_PATTERNS = [
+  /\b(?:poweroff|halt|reboot|shutdown)\b[^;&|]*\s(?:-f|-ff|--force)\b/i,
+  /\bsystemctl\b[^;&|]*\s(?:-f|-ff|--force)\b/i,
+  /sysrq/i,
+  /\bipmitool\b[^;&|]*\bpower\s+(?:off|reset|cycle)\b/i,
+];
+// What SshHostConfig.remote_command sends, for the authorized_keys line and the preview.
+function sshRemoteCommand(preset, own, sudo) {
+  const base = preset === "custom" ? own.trim() : (SSH_PRESETS[preset] || "");
+  if (!base) return "";
+  if (sudo === "nopasswd") return "sudo -n " + base;
+  if (sudo === "password") return "sudo -S -p '' " + base;
+  return base;
+}
 // UPS power-off (#45): the allowlist, nothing else is offered.
 const POWER_OFF_CMDS = [["shutdown.return", "shutdown.return"]];
 const TRISTATE = [["", t("tristate.global")], ["on", t("tristate.on")], ["off", t("tristate.off")]];
@@ -1066,7 +1091,7 @@ function formSites() {
   const sites = {};
   const unsited = [];
   document.querySelectorAll("#hostRows .host-cfg").forEach((el) => {
-    if (el.querySelector(".h_type").value === "pbs") return;
+    if (el.querySelector(".h_type").value !== "pve") return;
     if (!el.querySelector(".h_enabled").checked || !el.querySelector(".h_cluster").checked) return;
     const name = el.querySelector(".h_name").value.trim() || t("host.newName");
     const site = el.querySelector(".h_site").value.trim();
@@ -1339,14 +1364,56 @@ function addHostRow(h, isNew, open) {
     <div class="row">
       <label title="${esc(t("host.typeTitle"))}">${esc(t("host.type"))} <select class="h_type">${opts(HOST_TYPES, type)}</select></label>
       <label class="h_namelbl" title=""><span class="h_namecap"></span> <input class="h_name" value="${esc(h.name || "")}" /></label>
-      <label title="${esc(t("host.apiurlTitle"))}">${esc(t("host.apiurl"))} <input class="h_url" value="${esc(h.api_url || "")}" /></label>
+      <label class="h_urllbl" title="${esc(t("host.apiurlTitle"))}">${esc(t("host.apiurl"))} <input class="h_url" value="${esc(h.api_url || "")}" /></label>
     </div>
-    <div class="row">
+    <div class="row h_tokenrow">
       <label title="${esc(t("host.tokenIdTitle"))}">${esc(t("host.tokenId"))} <input class="h_token_id" value="${esc(h.token_id || "")}" /></label>
       <label title="${esc(t("host.tokenSecretTitle"))}">${esc(t("host.tokenSecret"))} <input class="h_token_secret" type="password" autocomplete="new-password" placeholder="${esc(secretSet ? t("cfg.unchanged") : t("host.tokenSecretPh"))}" /></label>
     </div>
     <p class="warnnote h_dupurl" hidden>${esc(t("host.dupUrl"))}</p>
     <p class="help h_hint"><span class="h_hinttext"></span> <a class="h_hintdoc" data-manual="token-pve" target="_blank" rel="noopener"></a></p>
+    <!-- SSH (any machine with an SSH server). The private key never reaches this page:
+         "Generate" leaves it on the appliance and hands back a reference plus the public
+         half (see main.api_ssh_keygen); a pasted key is sent like any other secret. -->
+    <div class="h_ssh" hidden>
+      <div class="row">
+        <label title="${esc(t("host.sshHostTitle"))}">${esc(t("host.sshHost"))} <input class="h_ssh_host" value="${esc(h.host || "")}" placeholder="10.0.0.30" /></label>
+        <label title="${esc(t("host.sshPortTitle"))}">${esc(t("host.sshPort"))} <input class="h_ssh_port" type="number" min="1" max="65535" value="${h.port || 22}" /></label>
+        <label title="${esc(t("host.sshUserTitle"))}">${esc(t("host.sshUser"))} <input class="h_ssh_user" value="${esc(h.username || "")}" placeholder="upsshutdown" /></label>
+        <label title="${esc(t("host.sshAuthTitle"))}">${esc(t("host.sshAuth"))} <select class="h_ssh_auth">${opts([["key", t("host.sshAuthKey")], ["password", t("host.sshAuthPw")]], h.auth || "key")}</select></label>
+      </div>
+      <div class="h_ssh_keyblk">
+        <input type="hidden" class="h_ssh_keyref" value="" />
+        <input type="hidden" class="h_ssh_pub" value="${esc(h.public_key || "")}" />
+        <input type="hidden" class="h_ssh_haskey" value="${h.private_key === SECRET_PLACEHOLDER ? "1" : ""}" />
+        <div class="row" style="margin:0;align-items:center">
+          <button class="btn-ghost btn-sm h_ssh_gen" style="flex:0 0 auto">${esc(t("host.sshGen"))}</button>
+          <span class="muted h_ssh_keystate"></span>
+        </div>
+        <label class="h_ssh_aklbl" title="${esc(t("host.sshAkTitle"))}">${esc(t("host.sshAk"))}
+          <textarea class="h_ssh_ak" readonly rows="3" style="font-family:monospace;font-size:.85em"></textarea></label>
+        <p class="help">${esc(t("host.sshAkHelp"))}</p>
+        <details class="h_ssh_pastewrap">
+          <summary>${esc(t("host.sshPaste"))}</summary>
+          <p class="help">${esc(t("host.sshPasteHelp"))}</p>
+          <textarea class="h_ssh_paste" rows="4" autocomplete="off" spellcheck="false" style="font-family:monospace;font-size:.85em" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+        </details>
+      </div>
+      <div class="row">
+        <label title="${esc(t("host.sshSudoTitle"))}">${esc(t("host.sshSudo"))} <select class="h_ssh_sudo">${opts([["none", t("host.sshSudoNone")], ["nopasswd", t("host.sshSudoNopasswd")], ["password", t("host.sshSudoPw")]], h.sudo || "none")}</select></label>
+        <label class="h_ssh_pwlbl" title="${esc(t("host.sshPwTitle"))}">${esc(t("host.sshPw"))} <input class="h_ssh_pw" type="password" autocomplete="new-password" placeholder="${esc(h.password === SECRET_PLACEHOLDER ? t("cfg.unchanged") : "")}" /></label>
+        <label title="${esc(t("host.sshCmdTitle"))}">${esc(t("host.sshCmd"))} <select class="h_ssh_preset">${opts([...Object.entries(SSH_PRESETS).map(([k, v]) => [k, t("host.sshPreset." + k) + " — " + v]), ["custom", t("host.sshPreset.custom")]], h.command_preset || "systemd")}</select></label>
+        <label class="h_ssh_cmdlbl" title="${esc(t("host.sshOwnTitle"))}">${esc(t("host.sshOwn"))} <input class="h_ssh_cmd" value="${esc(h.command || "")}" placeholder="/usr/sbin/poweroff" /></label>
+      </div>
+      <p class="help">${esc(t("host.sshRuns"))} <code class="h_ssh_cmdshow"></code></p>
+      <p class="warnnote h_ssh_hard" hidden><svg class="icon"><use href="#i-alert"></use></svg>
+        <span>${esc(t("host.sshHard"))}</span></p>
+      <input type="hidden" class="h_ssh_hostkey" value="${esc(h.host_key || "")}" />
+      <div class="row" style="margin:0;align-items:center">
+        <span class="help h_ssh_hkstate" style="margin:0"></span>
+        <button class="btn-ghost btn-sm h_ssh_hkaccept" style="flex:0 0 auto" hidden>${esc(t("host.sshHkAccept"))}</button>
+      </div>
+    </div>
     <div class="feedsblock" title="${esc(t("host.feedsTitle"))}">
       <span class="cfg-label">${esc(t("host.feeds"))}</span>
       <div class="h_feeds"></div>
@@ -1355,7 +1422,7 @@ function addHostRow(h, isNew, open) {
     <div class="row hostflags">
       <label title="${esc(t("host.policyTitle"))}">${esc(t("host.policy"))} <select class="h_policy"><option value="all">${esc(t("hosts.policyAnd"))}</option><option value="any">${esc(t("hosts.policyOr"))}</option></select></label>
       <label class="h_orderlbl" title="${esc(t("host.orderTitle"))}">${esc(t("host.order"))} <input class="h_order" type="number" value="${h.order || 0}" /></label>
-      <label class="chkline" title="${esc(t("host.verifyTitle"))}"><input class="h_verify" type="checkbox" ${h.verify_tls ? "checked" : ""} /> ${esc(t("host.verify"))}</label>
+      <label class="chkline h_verifylbl" title="${esc(t("host.verifyTitle"))}"><input class="h_verify" type="checkbox" ${h.verify_tls ? "checked" : ""} /> ${esc(t("host.verify"))}</label>
       <label class="chkline h_thislbl" title="${esc(t("host.thisTitle"))}"><input class="h_this" type="checkbox" ${h.this_host ? "checked" : ""} /> ${esc(t("host.this"))}</label>
       <span class="help h_thisderived" hidden>${esc(t("host.thisHostDerived"))}</span>
       <label class="chkline" title="${esc(t("host.enabledTitle"))}"><input class="h_enabled" type="checkbox" ${h.enabled !== false ? "checked" : ""} /> ${esc(t("host.enabled"))}</label>
@@ -1439,7 +1506,7 @@ function addHostRow(h, isNew, open) {
     // Cluster membership belongs on the collapsed card for the same reason the ★ does:
     // it changes what happens at shutdown and should not need unfolding to be seen. The
     // discovered name is used when the engine has one, the plain word until then.
-    const inCluster = ty !== "pbs" && el.querySelector(".h_cluster").checked;
+    const inCluster = ty === "pve" && el.querySelector(".h_cluster").checked;
     const cname = inCluster ? (CLUSTER_NAMES[el.querySelector(".h_id").value] || "") : "";
     const site = inCluster ? el.querySelector(".h_site").value.trim() : "";
     el.querySelector(".h_sum_meta").textContent =
@@ -1456,16 +1523,27 @@ function addHostRow(h, isNew, open) {
   const toggleHostType = () => {
     const ty = el.querySelector(".h_type").value;
     const pbs = ty === "pbs";
+    const sshTy = ty === "ssh";
+    // Only a PVE node has a node name; for the others the field is a free label.
+    const label = ty !== "pve";
     const lbl = el.querySelector(".h_namelbl");
-    lbl.title = t(pbs ? "host.nameTitle" : "host.nodeTitle");
-    el.querySelector(".h_namecap").textContent = t(pbs ? "host.name" : "host.node");
-    el.querySelector(".h_name").placeholder = pbs ? "Backup-Server" : "pve01";
+    lbl.title = t(label ? "host.nameTitle" : "host.nodeTitle");
+    el.querySelector(".h_namecap").textContent = t(label ? "host.name" : "host.node");
+    el.querySelector(".h_name").placeholder = sshTy ? "nas01" : pbs ? "Backup-Server" : "pve01";
     el.querySelector(".h_url").placeholder = pbs ? "https://10.0.0.20:8007" : "https://10.0.0.10:8006";
     el.querySelector(".h_token_id").placeholder = pbs ? "ups@pbs!shutdown" : "ups@pve!shutdown";
+    // API fields for the API targets, the SSH section for SSH. Hidden, not cleared:
+    // switching the type back finds the values as they were (the backend keeps only the
+    // fields of the type that is saved).
+    el.querySelector(".h_urllbl").hidden = sshTy;
+    el.querySelector(".h_tokenrow").hidden = sshTy;
+    el.querySelector(".h_verifylbl").hidden = sshTy;
+    el.querySelector(".h_ssh").hidden = !sshTy;
     el.querySelector(".h_hinttext").textContent = t("htype." + ty + "Help");
     const doc = el.querySelector(".h_hintdoc");
     doc.textContent = t("host.hintDoc");
-    doc.dataset.manual = pbs ? "token-pbs" : "token-pve";
+    doc.dataset.manual = sshTy ? "ssh" : pbs ? "token-pbs" : "token-pve";
+    syncSsh();
     applyTranslations(el);  // rewrites the doc link to the current language's manual
     syncFlags();
   };
@@ -1473,6 +1551,7 @@ function addHostRow(h, isNew, open) {
   // clear the tick, and the order field has to come back in the same pass.
   const syncFlags = () => {
     const pbs = el.querySelector(".h_type").value === "pbs";
+    const notPve = el.querySelector(".h_type").value !== "pve";
     // An LXC never runs on a Backup Server, so "this host" cannot apply there. In a
     // Docker deployment the container may well sit on the PBS — and then the mark
     // matters, or the appliance kills itself midway through the sequence.
@@ -1485,10 +1564,10 @@ function addHostRow(h, isNew, open) {
     // host is last whatever it says. Hide the field rather than let it suggest an
     // effect it does not have. The value is kept, so unticking restores it.
     el.querySelector(".h_orderlbl").hidden = el.querySelector(".h_this").checked;
-    // A Backup Server is never part of a PVE cluster, so the whole group is PVE-only.
-    // Unlike "this host" the values are NOT cleared: switching a card back to PVE should
-    // find the cluster settings as they were.
-    el.querySelector(".clusterbox").hidden = pbs;
+    // A Backup Server or an SSH machine is never part of a PVE cluster, so the whole
+    // group is PVE-only. Unlike "this host" the values are NOT cleared: switching a card
+    // back to PVE should find the cluster settings as they were.
+    el.querySelector(".clusterbox").hidden = notPve;
     // The sub-switches only mean anything once the host is marked as a cluster member.
     el.querySelector(".h_clusteropts").hidden = !el.querySelector(".h_cluster").checked;
     // The Ceph note describes what the tick does; showing it while the tick is off would
@@ -1519,6 +1598,69 @@ function addHostRow(h, isNew, open) {
     // change re-reads them all. Cheap: a handful of cards.
     syncSites();
   };
+  // The SSH section: which fields apply, the exact command, the authorized_keys line and
+  // the state of the key and of the host key.
+  const syncSsh = () => {
+    const q = (c) => el.querySelector(c);
+    const auth = q(".h_ssh_auth").value;
+    const sudo = q(".h_ssh_sudo").value;
+    const preset = q(".h_ssh_preset").value;
+    q(".h_ssh_keyblk").hidden = auth !== "key";
+    q(".h_ssh_pwlbl").hidden = auth !== "password" && sudo !== "password";
+    q(".h_ssh_cmdlbl").hidden = preset !== "custom";
+    const base = preset === "custom" ? q(".h_ssh_cmd").value.trim() : (SSH_PRESETS[preset] || "");
+    const cmd = sshRemoteCommand(preset, q(".h_ssh_cmd").value, sudo);
+    q(".h_ssh_cmdshow").textContent = cmd || "–";
+    q(".h_ssh_hard").hidden = !SSH_HARD_PATTERNS.some((re) => re.test(base));
+    const pub = q(".h_ssh_pub").value.trim();
+    const escCmd = cmd.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    q(".h_ssh_ak").value = pub ? (cmd ? `restrict,command="${escCmd}" ${pub}` : pub) : "";
+    q(".h_ssh_aklbl").hidden = !pub;
+    const ks = q(".h_ssh_keystate");
+    if (q(".h_ssh_keyref").value) ks.textContent = t("host.sshKeyNew", { fp: q(".h_ssh_keyref").dataset.fp || "" });
+    else if (q(".h_ssh_paste").value.trim()) ks.textContent = t("host.sshKeyPasted");
+    else if (q(".h_ssh_haskey").value) ks.textContent = t("host.sshKeyStored");
+    else ks.textContent = t("host.sshKeyNone");
+    const hk = q(".h_ssh_hostkey").value.trim();
+    q(".h_ssh_hkstate").textContent = hk
+      ? t("host.sshHkPinned", { alg: hk.split(" ")[0], tail: "…" + hk.slice(-12) })
+      : "⚠ " + t("host.sshHkNone");
+  };
+  el.querySelector(".h_ssh_auth").onchange = syncSsh;
+  el.querySelector(".h_ssh_sudo").onchange = syncSsh;
+  el.querySelector(".h_ssh_preset").onchange = syncSsh;
+  el.querySelector(".h_ssh_cmd").oninput = syncSsh;
+  el.querySelector(".h_ssh_paste").oninput = () => {
+    // A pasted key replaces a generated one; its public half arrives with the next test.
+    el.querySelector(".h_ssh_keyref").value = "";
+    el.querySelector(".h_ssh_pub").value = "";
+    syncSsh();
+  };
+  el.querySelector(".h_ssh_gen").onclick = async (e) => {
+    e.preventDefault();
+    const stored = el.querySelector(".h_ssh_haskey").value || el.querySelector(".h_ssh_keyref").value;
+    if (stored && !confirm(t("host.sshGenConfirm"))) return;
+    try {
+      const r = await api("/api/ssh/keygen", "POST", { name: el.querySelector(".h_name").value.trim() });
+      const ref = el.querySelector(".h_ssh_keyref");
+      ref.value = r.private_key;
+      ref.dataset.fp = r.fingerprint || "";
+      el.querySelector(".h_ssh_pub").value = r.public_key;
+      el.querySelector(".h_ssh_paste").value = "";
+      syncSsh();
+    } catch (err) {
+      el.querySelector(".h_ssh_keystate").textContent = "✗ " + err.message;
+    }
+  };
+  el.querySelector(".h_ssh_hkaccept").onclick = (e) => {
+    e.preventDefault();
+    const btn = el.querySelector(".h_ssh_hkaccept");
+    el.querySelector(".h_ssh_hostkey").value = btn.dataset.key || "";
+    btn.hidden = true;
+    syncSsh();
+    el.querySelector(".h_msg").textContent = t("host.sshHkTaken");
+  };
+  el._syncSsh = syncSsh;
   el.querySelector(".h_del").onclick = () => {
     el.remove();
     drawConfigTopology();
@@ -1551,8 +1693,10 @@ function addHostRow(h, isNew, open) {
     const ty = el.querySelector(".h_type").value;
     const urlEl = el.querySelector(".h_url");
     const known = Object.values(HOST_DEFAULT_PORTS).map(String);
-    urlEl.value = urlEl.value.replace(/:(\d+)\/?$/, (m, port) =>
-      known.includes(port) ? ":" + HOST_DEFAULT_PORTS[ty] : m);
+    if (HOST_DEFAULT_PORTS[ty]) {
+      urlEl.value = urlEl.value.replace(/:(\d+)\/?$/, (m, port) =>
+        known.includes(port) ? ":" + HOST_DEFAULT_PORTS[ty] : m);
+    }
     toggleHostType();
     drawConfigTopology();
     syncDuplicateUrls();
@@ -1571,14 +1715,16 @@ $("addHostBtn").onclick = () => { addHostRow({}, true, true); renderHostUpsCheck
 function syncDuplicateUrls() {
   const rows = Array.from(document.querySelectorAll("#hostRows .host-cfg"));
   const count = {};
+  // API targets only, like AppConfig.duplicate_api_urls(): an SSH card has no URL.
+  const isApi = (tr) => tr.querySelector(".h_type").value !== "ssh";
   rows.forEach((tr) => {
-    if (!tr.querySelector(".h_enabled").checked) return;
+    if (!tr.querySelector(".h_enabled").checked || !isApi(tr)) return;
     const url = tr.querySelector(".h_url").value.trim().replace(/\/+$/, "").toLowerCase();
     if (url) count[url] = (count[url] || 0) + 1;
   });
   rows.forEach((tr) => {
     const url = tr.querySelector(".h_url").value.trim().replace(/\/+$/, "").toLowerCase();
-    const dupe = tr.querySelector(".h_enabled").checked && count[url] > 1;
+    const dupe = isApi(tr) && tr.querySelector(".h_enabled").checked && count[url] > 1;
     tr.querySelector(".h_dupurl").hidden = !dupe;
   });
 }
@@ -1655,6 +1801,22 @@ function hostFromRow(tr) {
     })(),
     cluster_ha_disarm: tr.querySelector(".h_cluster_ha_disarm").checked,
     cluster_site: tr.querySelector(".h_site").value.trim(),
+    // SSH. Sent for every type, like the cluster fields above: the backend keeps only the
+    // fields of the type being saved. The private key is a reference to a key generated
+    // on the appliance, a pasted key, or the placeholder for "keep the stored one".
+    host: tr.querySelector(".h_ssh_host").value.trim(),
+    port: Number(tr.querySelector(".h_ssh_port").value || 22),
+    username: tr.querySelector(".h_ssh_user").value.trim(),
+    auth: tr.querySelector(".h_ssh_auth").value,
+    private_key: tr.querySelector(".h_ssh_keyref").value
+      || tr.querySelector(".h_ssh_paste").value.trim()
+      || SECRET_PLACEHOLDER,
+    public_key: tr.querySelector(".h_ssh_pub").value.trim(),
+    password: tr.querySelector(".h_ssh_pw").value === "" ? SECRET_PLACEHOLDER : tr.querySelector(".h_ssh_pw").value,
+    host_key: tr.querySelector(".h_ssh_hostkey").value.trim(),
+    sudo: tr.querySelector(".h_ssh_sudo").value,
+    command_preset: tr.querySelector(".h_ssh_preset").value,
+    command: tr.querySelector(".h_ssh_cmd").value.trim(),
   };
 }
 
@@ -1723,6 +1885,16 @@ async function testHost(el) {
   try {
     const r = await api("/api/test/host", "POST", hostFromRow(el));
     msg.textContent = (r.ok ? "✓ " : "✗ ") + r.message;
+    if (el.querySelector(".h_type").value === "ssh") {
+      // The host key the server presents, when none is confirmed yet or it changed: the
+      // operator compares the fingerprint and takes it over with one click.
+      const btn = el.querySelector(".h_ssh_hkaccept");
+      btn.hidden = !r.host_key_offer;
+      btn.dataset.key = r.host_key_offer || "";
+      btn.textContent = t("host.sshHkAccept") + (r.host_key_fingerprint ? " (" + r.host_key_fingerprint + ")" : "");
+      if (r.public_key) el.querySelector(".h_ssh_pub").value = r.public_key;
+      if (el._syncSsh) el._syncSsh();
+    }
     applyNodeState(msg, r.node_state);
     applyNodeCheck(el, msg, r.node_check);
     const c = r.cluster;
@@ -2170,6 +2342,21 @@ function incompleteCards() {
       return;
     }
     if (!el.querySelector(".h_enabled").checked) return;
+    if (el.querySelector(".h_type").value === "ssh") {
+      // The same rule as below, in SSH terms: everything SshHostConfig.missing_settings()
+      // would report — an entry missing any of it sends nothing during the outage.
+      const q = (c) => el.querySelector(c);
+      const hasKey = q(".h_ssh_haskey").value || q(".h_ssh_keyref").value || q(".h_ssh_paste").value.trim();
+      const hasPw = (!isNew && q(".h_ssh_pw").placeholder) || q(".h_ssh_pw").value;
+      const auth = q(".h_ssh_auth").value;
+      if (!q(".h_ssh_host").value.trim()) bad.push([el, t("save.needSshHost", { who })]);
+      else if (!q(".h_ssh_user").value.trim()) bad.push([el, t("save.needSshUser", { who })]);
+      else if (auth === "key" && !hasKey) bad.push([el, t("save.needSshKey", { who })]);
+      else if ((auth === "password" || q(".h_ssh_sudo").value === "password") && !hasPw) bad.push([el, t("save.needSshPw", { who })]);
+      else if (!sshRemoteCommand(q(".h_ssh_preset").value, q(".h_ssh_cmd").value, "none")) bad.push([el, t("save.needSshCmd", { who })]);
+      else if (!q(".h_ssh_hostkey").value.trim()) bad.push([el, t("save.needSshHostKey", { who })]);
+      return;
+    }
     if (!el.querySelector(".h_url").value.trim()) {
       bad.push([el, t("save.needHostUrl", { who })]);
     } else if (!el.querySelector(".h_token_id").value.trim()) {

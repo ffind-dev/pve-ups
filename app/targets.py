@@ -1,9 +1,10 @@
 """Dispatch between the shutdown target types.
 
 The engine shuts down through this module and never imports a specific client, so
-adding a target is: a model in config.py (a member of the ``ShutdownTarget`` union),
-a module with ``shutdown_node``/``test_connection``, a branch here, and the matching
-i18n keys.
+adding a target is: a model in config.py (a member of the ``ShutdownTarget`` union and
+of ``TARGET_MODELS``/``HostType``), a module with ``shutdown_node``/``test_connection``, a
+branch in BOTH functions here, the matching i18n keys and a form section in app.js —
+tests/test_ssh.py checks that every model reaches its own client from here.
 
 Both entry points are *total*: they never raise, and they never run longer than their
 timeout. That second guarantee is what keeps the targets independent — one machine
@@ -17,8 +18,8 @@ from __future__ import annotations
 
 import asyncio
 
-from . import pbs, proxmox
-from .config import HostConfig, PbsHostConfig, PveHostConfig
+from . import pbs, proxmox, ssh
+from .config import HostConfig, PbsHostConfig, PveHostConfig, SshHostConfig
 from .proxmox import NodeVerdict, TestResult
 
 # Headroom over the caller's timeout: the client's own httpx timeout should be what
@@ -38,10 +39,13 @@ async def shutdown(
 
     ``use_localhost`` only means anything to PVE: it addresses the node behind the entry's
     API URL directly instead of by its configured name (see proxmox.shutdown_node). PBS
-    ignores the segment entirely and always has, so the flag never reaches it.
+    ignores the segment entirely and always has, so the flag never reaches it, and neither
+    does SSH, which has no API URL.
     """
     if isinstance(host, PbsHostConfig):
         call = pbs.shutdown_node(host, timeout)
+    elif isinstance(host, SshHostConfig):
+        call = ssh.shutdown_node(host, timeout)
     elif isinstance(host, PveHostConfig):
         call = proxmox.shutdown_node(host, timeout, use_localhost=use_localhost)
     else:
@@ -76,9 +80,12 @@ async def verify_node(host: HostConfig, timeout: float = 10.0) -> NodeVerdict:
 
 
 async def test_connection(host: HostConfig, timeout: float = 10.0) -> TestResult:
-    """Verify token + power-management privilege. Never raises, always bounded."""
+    """Verify the credentials (and, for the API targets, the power-management privilege).
+    Never raises, always bounded."""
     if isinstance(host, PbsHostConfig):
         call = pbs.test_connection(host, timeout)
+    elif isinstance(host, SshHostConfig):
+        call = ssh.test_connection(host, timeout)
     elif isinstance(host, PveHostConfig):
         call = proxmox.test_connection(host, timeout)
     else:

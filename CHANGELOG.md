@@ -28,8 +28,38 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
   keeps running.
 - `tests/apcupsdsim.py`, a fake apcupsd NIS for development and the test suite, modelled on
   a report captured from apcupsd 3.14.14.
+- **Any machine over SSH as a shutdown target** (Beta): Linux of any distribution, NAS
+  systems, BSD, Windows with OpenSSH. The appliance logs in and runs one shutdown command —
+  a preset (`systemctl poweroff`, `poweroff`, `shutdown -h now`, `shutdown /s /t 0`) or a
+  custom one — optionally through `sudo`, without a password or with one sent on stdin
+  (never on the command line). Login with a key pair or with a password.
+- SSH key pairs are generated per host on the appliance; the private key never reaches the
+  browser. The host card shows the `authorized_keys` line already restricted to the
+  shutdown command (`restrict,command="..."`). A pasted unencrypted OpenSSH or PEM key is
+  accepted as well.
+- The SSH server's host key is pinned: the first test shows its fingerprint for
+  confirmation, an entry without a confirmed key is incomplete (CRITICAL, sends nothing),
+  and a changed key is refused before any password or command is sent.
+- The SSH test and self-test never run a command — with a key restricted to the shutdown
+  command, any command would be the shutdown. They check the host key and the login; the
+  dashboard counts a working login as a passed self-test.
+- A custom command that looks like a hard power-off (`-f`/`--force`, SysRq,
+  `ipmitool ... power off`) is flagged in the form and in the test result.
+- The update agent keeps a copy of `config.yaml` as `config.yaml.pre-<version>` before
+  every update, so going back to an older version — which refuses host types it does not
+  know — does not mean configuring everything again.
+- New dependency `asyncssh` (pure Python, on top of the `cryptography` already required).
+  It is imported only when an SSH target is used: an update whose pip step could not fetch
+  it costs the SSH targets, with a message saying so, never the appliance.
 
 ### Changed
+- Host entries are split internally into identity and policy (`HostConfig`) and the API
+  fields of Proxmox VE and Backup Server (`ApiHostConfig`). Stored configurations, backups
+  and the REST API are unchanged; tests pin configurations in the shapes of 2.x to 4.6
+  through loading, saving, the settings page and import.
+- `/api/status` reports `power_mgmt_verifiable` per host — `false` for SSH targets, whose
+  privilege cannot be checked without shutting down; `power_mgmt_ok` is then `null`.
+  `/api/health` counts such a host as ok once its login works.
 - The UPS test's "stale data" label now names both cases it covers: a NUT driver or an
   apcupsd that has lost contact with the UPS.
 - The `opentelemetry-api<1.46` cap from 4.5.1 is lifted (#62): fastapi 0.165.2 fixed the
