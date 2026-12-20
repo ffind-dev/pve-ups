@@ -205,9 +205,9 @@ I18N.de = {
   "wiz.addUps": "+ USV",
 
   // settings: hosts
-  "wiz.hosts": "Proxmox-Hosts (VE / Backup Server)",
-  "wiz.hostsDoc": "Im Handbuch nachlesen: API-Token anlegen",
-  "wiz.hostsHelp": "Typ je Ziel wählen: Proxmox VE braucht ein Token mit <code>Sys.PowerMgmt</code>, Proxmox Backup Server eines mit <code>Sys.PowerManagement</code>. Der mit <span class=\"lg-star\">★</span> markierte „Dieser Host“ (Appliance) wird zuletzt heruntergefahren.",
+  "wiz.hosts": "Shutdown-Ziele",
+  "wiz.hostsDoc": "Im Handbuch nachlesen: Zugang zu den Hosts (API-Token oder SSH)",
+  "wiz.hostsHelp": "Typ je Ziel wählen: Proxmox VE braucht ein API-Token mit <code>Sys.PowerMgmt</code>, Proxmox Backup Server eines mit <code>Sys.PowerManagement</code>, und jede andere Maschine wird per SSH heruntergefahren. Der mit <span class=\"lg-star\">★</span> markierte „Dieser Host“ (Appliance) wird zuletzt heruntergefahren.",
   "wiz.addHost": "+ Host",
 
   // settings: triggers
@@ -227,7 +227,7 @@ I18N.de = {
   "th.pollBattery": "Poll-Intervall Akku (s)",
   "th.pollBatteryTitle": "Abfrageintervall während eines Stromausfalls (Akkubetrieb). Üblich kürzer als im Netzbetrieb, um die Schwellwerte engmaschig zu prüfen.",
   "th.hostTimeout": "Host-Shutdown-Timeout (s)",
-  "th.hostTimeoutTitle": "Maximale Wartezeit darauf, dass die API eines Ziels den Shutdown-Befehl annimmt. Es ist eine harte Obergrenze je Host: Ziele mit gleicher Reihenfolge laufen gleichzeitig, eine nicht antwortende Maschine verzögert die anderen also nie. Es ist NICHT die Zeit, bis der Host real aus ist – das Herunterfahren der VMs übernimmt Proxmox selbst.",
+  "th.hostTimeoutTitle": "Maximale Wartezeit darauf, dass ein Ziel den Shutdown-Befehl annimmt (der API-Aufruf bzw. SSH-Anmeldung und Befehl). Es ist eine harte Obergrenze je Host: Ziele mit gleicher Reihenfolge laufen gleichzeitig, eine nicht antwortende Maschine verzögert die anderen also nie. Es ist NICHT die Zeit, bis der Host real aus ist – herunterfahren tut sich die Maschine selbst, bei Proxmox samt ihrer VMs.",
   "th.unreachablePolls": "Als nicht erreichbar melden nach (Polls)",
   "th.unreachablePollsTitle": "Wie viele Polls in Folge fehlschlagen müssen, bevor die USV als nicht erreichbar gemeldet und eine Benachrichtigung gesendet wird. Kurze Aussetzer bleiben still — erhöhen, wenn ein ausgelastetes Netz Fehlalarme erzeugt.",
   "th.rearm": "Wieder scharf nach Netzrückkehr (min)",
@@ -579,6 +579,7 @@ I18N.de = {
   "host.dupUrl": "Diese API-URL wird bereits von einem anderen Host-Eintrag benutzt. Jeder Knoten braucht seine eigene URL \u2014 ein bereits ausgeschalteter Knoten kann den Shutdown f\u00fcr die \u00fcbrigen nicht mehr weiterreichen. Bis das behoben ist, werden beide Eintr\u00e4ge \u00fcber ihren konfigurierten Node-Namen angesprochen, der dann exakt stimmen muss.",
   "host.name": "Name",
   "host.nameTitle": "Freie Bezeichnung für diesen Backup Server, sichtbar im Dashboard und in Ereignissen. Proxmox Backup Server ignoriert den Node-Namen im API-Pfad, hier muss also nichts zum Hostnamen passen.",
+  "host.nameTitleSsh": "Freie Bezeichnung für diese Maschine, sichtbar im Dashboard und in Ereignissen. Die Appliance erreicht sie über die Adresse unten, der Name muss also nicht zum Hostnamen passen.",
   "host.hintDoc": "Einrichtungsschritte →",
   "host.apiurl": "API-URL",
   "host.apiurlTitle": "Basis-URL der API inkl. Port, z.B. https://10.0.0.10:8006 (Proxmox VE) oder https://10.0.0.20:8007 (Backup Server)",

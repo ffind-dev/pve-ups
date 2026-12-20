@@ -205,9 +205,9 @@ I18N.en = {
   "wiz.addUps": "+ UPS",
 
   // settings: hosts
-  "wiz.hosts": "Proxmox hosts (VE / Backup Server)",
-  "wiz.hostsDoc": "Read in the manual: Creating the API token",
-  "wiz.hostsHelp": "Pick the type per target: Proxmox VE needs a token with <code>Sys.PowerMgmt</code>, Proxmox Backup Server one with <code>Sys.PowerManagement</code>. The host marked <span class=\"lg-star\">★</span> “This host” (the appliance) is shut down last.",
+  "wiz.hosts": "Shutdown targets",
+  "wiz.hostsDoc": "Read in the manual: Host access (API token or SSH)",
+  "wiz.hostsHelp": "Pick the type per target: Proxmox VE needs an API token with <code>Sys.PowerMgmt</code>, Proxmox Backup Server one with <code>Sys.PowerManagement</code>, and any other machine is shut down over SSH. The host marked <span class=\"lg-star\">★</span> “This host” (the appliance) is shut down last.",
   "wiz.addHost": "+ Host",
 
   // settings: triggers
@@ -227,7 +227,7 @@ I18N.en = {
   "th.pollBattery": "Poll interval battery (s)",
   "th.pollBatteryTitle": "Polling interval during an outage (on battery). Usually shorter than on mains, to check the thresholds closely.",
   "th.hostTimeout": "Host shutdown timeout (s)",
-  "th.hostTimeoutTitle": "Maximum time to wait for a target's API to accept the shutdown command. It is a hard deadline per host: targets sharing a shutdown order run at the same time, so one unresponsive machine never delays the others. This is NOT the time until the host is actually off — Proxmox itself shuts down the guests.",
+  "th.hostTimeoutTitle": "Maximum time to wait for a target to accept the shutdown command (the API call, or the SSH login and command). It is a hard deadline per host: targets sharing a shutdown order run at the same time, so one unresponsive machine never delays the others. This is NOT the time until the host is actually off — the machine shuts itself down, on Proxmox including its guests.",
   "th.unreachablePolls": "Report unreachable after (polls)",
   "th.unreachablePollsTitle": "How many polls in a row must fail before the UPS is reported as unreachable and a notification is sent. Short dropouts stay silent — raise this if a busy network produces false alarms.",
   "th.rearm": "Re-arm after mains back (min)",
@@ -579,6 +579,7 @@ I18N.en = {
   "host.dupUrl": "This API URL is already used by another host entry. Every node needs its own URL \u2014 one that is already powered off cannot forward the shutdown for the others. Until this is fixed, both entries are addressed by their configured node name, so that name has to be exactly right.",
   "host.name": "Name",
   "host.nameTitle": "A free label for this Backup Server, shown in the dashboard and in events. Proxmox Backup Server ignores the node name in the API path, so nothing here has to match the host name.",
+  "host.nameTitleSsh": "A free label for this machine, shown in the dashboard and in events. The appliance reaches it at the address below, so the name does not have to match its host name.",
   "host.hintDoc": "Set-up steps →",
   "host.apiurl": "API URL",
   "host.apiurlTitle": "Base URL of the API including port, e.g. https://10.0.0.10:8006 (Proxmox VE) or https://10.0.0.20:8007 (Backup Server)",

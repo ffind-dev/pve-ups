@@ -331,11 +331,9 @@
       </div>
 
       <div class="card">
-        <div class="card-h"><h3><span class="section-num">2</span> <svg class="icon"><use href="#i-server"></use></svg> <span data-i18n="wiz.hosts">Proxmox hosts (VE / Backup Server)</span></h3>
-          <a class="doclink" href="/manual.html#token" data-manual="token" target="_blank" rel="noopener" title="Read in the manual: Creating the API token" data-i18n-title="wiz.hostsDoc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <p class="help" data-i18n-html="wiz.hostsHelp">Pick the type per target: Proxmox VE needs a token with <code>Sys.PowerMgmt</code>,
-          Proxmox Backup Server one with <code>Sys.PowerManagement</code>. The host marked <span class="lg-star">★</span>
-          “This host” (the appliance) is shut down last.</p>
+        <div class="card-h"><h3><span class="section-num">2</span> <svg class="icon"><use href="#i-server"></use></svg> <span data-i18n="wiz.hosts">Shutdown targets</span></h3>
+          <a class="doclink" href="/manual.html#token" data-manual="token" target="_blank" rel="noopener" title="Read in the manual: Host access (API token or SSH)" data-i18n-title="wiz.hostsDoc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
+        <p class="help" data-i18n-html="wiz.hostsHelp">Pick the type per target: Proxmox VE needs an API token with <code>Sys.PowerMgmt</code>, Proxmox Backup Server one with <code>Sys.PowerManagement</code>, and any other machine is shut down over SSH. The host marked <span class="lg-star">★</span> “This host” (the appliance) is shut down last.</p>
         <div id="hostRows"></div>
         <!-- Suggestions for the site field on the host cards: the sites already in use. -->
         <datalist id="siteList"></datalist>
@@ -368,7 +366,7 @@
         <div class="row">
           <label title="Polling interval on mains." data-i18n-title="th.pollNormalTitle"><span data-i18n="th.pollNormal">Poll interval mains (s)</span> <input id="th_poll_interval_normal_s" type="number" /></label>
           <label title="Polling interval while on battery." data-i18n-title="th.pollBatteryTitle"><span data-i18n="th.pollBattery">Poll interval battery (s)</span> <input id="th_poll_interval_battery_s" type="number" /></label>
-          <label title="Maximum time to wait for the Proxmox API per host." data-i18n-title="th.hostTimeoutTitle"><span data-i18n="th.hostTimeout">Host shutdown timeout (s)</span> <input id="th_host_shutdown_timeout_s" type="number" /></label>
+          <label title="Maximum time to wait for a target to accept the shutdown command." data-i18n-title="th.hostTimeoutTitle"><span data-i18n="th.hostTimeout">Host shutdown timeout (s)</span> <input id="th_host_shutdown_timeout_s" type="number" /></label>
         </div>
         <div class="row">
           <label title="How many polls in a row must fail before the UPS is reported as unreachable. Short dropouts stay silent." data-i18n-title="th.unreachablePollsTitle"><span data-i18n="th.unreachablePolls">Report unreachable after (polls)</span> <input id="th_unreachable_alarm_after_polls" type="number" min="1" /></label>

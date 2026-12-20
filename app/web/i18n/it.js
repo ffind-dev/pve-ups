@@ -205,9 +205,9 @@ I18N.it = {
   "wiz.addUps": "+ UPS",
 
   // settings: hosts
-  "wiz.hosts": "Host Proxmox (VE / Backup Server)",
-  "wiz.hostsDoc": "Leggi nel manuale: Creare il token API",
-  "wiz.hostsHelp": "Scegli il tipo per ogni target: Proxmox VE richiede un token con <code>Sys.PowerMgmt</code>, Proxmox Backup Server uno con <code>Sys.PowerManagement</code>. L'host marcato <span class=\"lg-star\">★</span> “Questo host” (l'appliance) viene spento per ultimo.",
+  "wiz.hosts": "Target di spegnimento",
+  "wiz.hostsDoc": "Leggi nel manuale: Accesso agli host (token API o SSH)",
+  "wiz.hostsHelp": "Scegli il tipo per ogni target: Proxmox VE richiede un token API con <code>Sys.PowerMgmt</code>, Proxmox Backup Server uno con <code>Sys.PowerManagement</code>, e qualsiasi altra macchina viene spenta via SSH. L'host marcato <span class=\"lg-star\">★</span> “Questo host” (l'appliance) viene spento per ultimo.",
   "wiz.addHost": "+ Host",
 
   // settings: triggers
@@ -227,7 +227,7 @@ I18N.it = {
   "th.pollBattery": "Intervallo polling a batteria (s)",
   "th.pollBatteryTitle": "Intervallo di polling durante un blackout (a batteria). Di solito più breve che su rete, per controllare le soglie da vicino.",
   "th.hostTimeout": "Timeout spegnimento host (s)",
-  "th.hostTimeoutTitle": "Tempo massimo di attesa perché l'API di un target accetti il comando di spegnimento. È una scadenza rigida per host: i target con lo stesso ordine di spegnimento partono insieme, quindi una macchina che non risponde non ritarda mai le altre. NON è il tempo entro cui l'host è effettivamente spento — i guest li spegne Proxmox stesso.",
+  "th.hostTimeoutTitle": "Tempo massimo di attesa perché un target accetti il comando di spegnimento (la chiamata API, oppure login SSH e comando). È una scadenza rigida per host: i target con lo stesso ordine di spegnimento partono insieme, quindi una macchina che non risponde non ritarda mai le altre. NON è il tempo entro cui l'host è effettivamente spento — la macchina si spegne da sola, su Proxmox guest compresi.",
   "th.unreachablePolls": "Segnala irraggiungibile dopo (polling)",
   "th.unreachablePollsTitle": "Quanti polling consecutivi devono fallire prima che l'UPS sia segnalato come irraggiungibile e venga inviata una notifica. Brevi interruzioni restano silenziose — alzalo se una rete occupata produce falsi allarmi.",
   "th.rearm": "Riarmo dopo ritorno rete (min)",
@@ -579,6 +579,7 @@ I18N.it = {
   "host.dupUrl": "Questo URL API è già usato da un'altra voce host. Ogni nodo richiede il proprio URL \u2014 uno già spento non può inoltrare lo spegnimento per gli altri. Finché non è corretto, entrambe le voci sono indirizzate dal loro nome nodo configurato, quindi quel nome deve essere esattamente giusto.",
   "host.name": "Nome",
   "host.nameTitle": "Un'etichetta libera per questo Backup Server, mostrata nella dashboard e negli eventi. Proxmox Backup Server ignora il nome nodo nel percorso API, quindi nulla qui deve corrispondere all'hostname.",
+  "host.nameTitleSsh": "Un'etichetta libera per questa macchina, mostrata nella dashboard e negli eventi. L'appliance la raggiunge all'indirizzo qui sotto, quindi il nome non deve corrispondere all'hostname.",
   "host.hintDoc": "Passi di configurazione →",
   "host.apiurl": "URL API",
   "host.apiurlTitle": "URL base dell'API inclusa la porta, es. https://10.0.0.10:8006 (Proxmox VE) o https://10.0.0.20:8007 (Backup Server)",

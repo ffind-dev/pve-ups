@@ -1527,7 +1527,7 @@ function addHostRow(h, isNew, open) {
     // Only a PVE node has a node name; for the others the field is a free label.
     const label = ty !== "pve";
     const lbl = el.querySelector(".h_namelbl");
-    lbl.title = t(label ? "host.nameTitle" : "host.nodeTitle");
+    lbl.title = t(sshTy ? "host.nameTitleSsh" : label ? "host.nameTitle" : "host.nodeTitle");
     el.querySelector(".h_namecap").textContent = t(label ? "host.name" : "host.node");
     el.querySelector(".h_name").placeholder = sshTy ? "nas01" : pbs ? "Backup-Server" : "pve01";
     el.querySelector(".h_url").placeholder = pbs ? "https://10.0.0.20:8007" : "https://10.0.0.10:8006";
