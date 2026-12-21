@@ -256,8 +256,9 @@
         <ul>
           <li>A <b>Proxmox VE</b> host that can run the LXC. Typically one of the hosts to be
           protected. Standalone hosts and nodes of a cluster both work as targets — every
-          host is shut down individually through its own API, and PVE-UPS touches neither
-          the HA manager nor quorum.</li>
+          host is shut down individually through its own API. PVE-UPS does not manage quorum,
+          and it touches the HA manager only when the
+          <a href="#cluster">cluster preparation</a> is switched on.</li>
           <li>One or more UPS devices, reachable in one of these ways:
             <ul>
               <li>with an <b>SNMP network card</b> exposing the standard
@@ -705,7 +706,7 @@ NISPORT 3551</code></pre>
           are set here.</li>
           <li><b>apcupsd loses the UPS</b> (<code>COMMLOST</code>), or its readings are more
           than three minutes old: the UPS counts as unreachable — an alarm, never a shutdown,
-          and a running battery countdown keeps running (<a href="#ausloeser">section 7</a>).</li>
+          and a running battery countdown keeps running (<a href="#ausloeser">section 8</a>).</li>
         </ul>
         <div class="callout warn">
           <span><b>apcupsd does not wait for this appliance.</b> Once it decides to shut
@@ -1008,7 +1009,7 @@ NISPORT 3551</code></pre>
         </div>
         <p><b>Every node needs its own host entry, with its own API URL.</b> The shutdown
         reaches the node behind each entry's API URL (see
-        <a href="#token-pve">section 4.1</a>), so a node without an entry is a node nobody
+        <a href="#token-pve">section 4, “Proxmox VE”</a>), so a node without an entry is a node nobody
         shuts down, whatever the names say — and it is also a node the “as a unit” rule cannot
         take along. The self-test therefore compares the cluster's node names against your
         host entries and warns about any node nobody would shut down, naming both lists. Where

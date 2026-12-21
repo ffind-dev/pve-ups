@@ -10,6 +10,12 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+### Fixed
+- Both manuals: the requirements said PVE-UPS never touches the HA manager, which has not
+  been true since the cluster preparation of 4.0.0. Two cross references named a chapter
+  that does not exist or the wrong number, and the German manual used the internal name
+  twice.
+
 ## [4.7.0] - 2026-12-20
 
 A release about the machines next to Proxmox. Proxmox VE and Backup Server stay the focus,

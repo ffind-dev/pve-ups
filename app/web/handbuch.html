@@ -258,7 +258,8 @@
           <li>Ein <b>Proxmox VE</b>-Host, auf dem der LXC laufen kann. Typischerweise einer
           der zu schützenden Hosts. Standalone-Hosts und Knoten eines Clusters funktionieren
           gleichermaßen als Ziel — jeder Host wird einzeln über seine eigene API
-          heruntergefahren, und PVE-UPS fasst weder HA-Manager noch Quorum an.</li>
+          heruntergefahren. Das Quorum verwaltet PVE-UPS nicht, und den HA-Manager fasst es
+          nur an, wenn die <a href="#cluster">Cluster-Vorbereitung</a> eingeschaltet ist.</li>
           <li>Eine oder mehrere USVs, auf eine dieser Arten erreichbar:
             <ul>
               <li>mit <b>SNMP-Netzwerkkarte</b>, die die Standard-<b>RFC-1628-UPS-MIB</b>
@@ -416,12 +417,12 @@ pveum user token add ups@pve shutdown --privsep 0</code></pre>
         heruntergefahrener Knoten kann das für die nachfolgenden nicht mehr tun.</p>
         <div class="callout warn">
           <span><b>Jedem Host-Eintrag seine eigene API-URL geben — sie entscheidet, wo der
-          Shutdown landet.</b> PVE-USV spricht den Knoten hinter der eingetragenen URL direkt
+          Shutdown landet.</b> PVE-UPS spricht den Knoten hinter der eingetragenen URL direkt
           an (<code>/nodes/localhost/status</code>); heruntergefahren wird also die Maschine,
           die antwortet. Proxmox behandelt diese Form lokal, statt den Knoten über den
           Cluster aufzulösen — genau richtig, während Knoten wegbrechen und das Quorum
           wackelt. Die Folge: Ein vertippter „Node“ kann den Shutdown nicht mehr
-          fehlleiten — zwei Einträge mit derselben URL aber schon, weshalb PVE-USV davor
+          fehlleiten — zwei Einträge mit derselben URL aber schon, weshalb PVE-UPS davor
           sowohl beim Bearbeiten als auch im Selbsttest warnt.</span>
         </div>
         <div class="callout info">
@@ -730,7 +731,7 @@ NISPORT 3551</code></pre>
           <li><b>apcupsd verliert die USV</b> (<code>COMMLOST</code>) oder seine Werte sind
           älter als drei Minuten: Die USV gilt als nicht erreichbar — Alarm, nie ein
           Shutdown, und ein laufender Akku-Countdown läuft weiter
-          (<a href="#ausloeser">Abschnitt 7</a>).</li>
+          (<a href="#ausloeser">Abschnitt 8</a>).</li>
         </ul>
         <div class="callout warn">
           <span><b>apcupsd wartet nicht auf diese Appliance.</b> Hat es sich zum Shutdown
@@ -1057,7 +1058,7 @@ NISPORT 3551</code></pre>
         </div>
         <p><b>Jeder Knoten braucht einen eigenen Host-Eintrag mit eigener API-URL.</b> Der
         Shutdown erreicht den Knoten hinter der jeweiligen API-URL (siehe
-        <a href="#token-pve">Abschnitt 4.1</a>) — ein Knoten ohne Eintrag ist also ein Knoten,
+        <a href="#token-pve">Abschnitt 4, „Proxmox VE“</a>) — ein Knoten ohne Eintrag ist also ein Knoten,
         den niemand herunterfährt, ganz gleich, was die Namen sagen, und außerdem einer, den
         die „als Einheit"-Regel nicht mitnehmen kann. Der Selbsttest vergleicht deshalb die
         Knotennamen des Clusters mit den Host-Einträgen und warnt vor jedem Knoten, den
