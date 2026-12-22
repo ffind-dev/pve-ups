@@ -4590,17 +4590,23 @@ systemctl start pve-usv-agent.service</code></pre>
     repository</a>.</p>
 
     <h2 id="v4-8-0">4.8.0 <span class="muted">2026</span></h2>
+    <p>The interface had grown feature by feature, until it had become inconsistent and hard to find your
+    way around in, and it never matched the logo. This release gives it a new structure and one design.
+    How and when machines are shut down has not changed.</p>
     <ul>
-      <li><b>New overview</b>: one column per UPS, one line per target, and a plug wherever a target is fed.
-      During an outage it adds what happens when, and why. See <a href="#logik">When a target shuts
-      down</a>.</li>
+      <li><b>One design, matched to the logo</b>: the same colors, symbols and controls on every page, from
+      the sign-in to the history, in light and dark. Color now stands for a state, not decoration.</li>
+      <li><b>New overview</b>: one column per UPS, one line per target, and a plug wherever a UPS feeds a
+      target. During an outage it adds what happens when, and why. See
+      <a href="#logik">When a target shuts down</a>.</li>
       <li><b>Settings as pages</b> instead of one long form: every UPS, target and notification channel has
-      its own entry in the list on the left, with the hints at the field they belong to.</li>
+      its own page. Hints appear at the field they belong to, and mistakes are marked there before anything
+      is saved.</li>
       <li><b>This manual, rebuilt</b>: chapters on the left, a search, and an
       <a href="#events">event reference</a> that says what each code means and what to do.</li>
-      <li><b>Mistakes are caught before saving</b>: values outside their limits and incomplete e-mail
-      channels are marked at the field. The shutdown logic itself is unchanged.</li>
     </ul>
+    <p>Feedback is welcome: if something is harder to find than before, or missing,
+    <a href="https://github.com/ffind-dev/pve-ups/issues" target="_blank" rel="noopener">open an issue</a>.</p>
 
     <h2 id="v4-7-0">4.7.0 <span class="muted">2026</span></h2>
     <ul>

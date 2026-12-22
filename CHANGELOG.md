@@ -12,20 +12,28 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [4.8.0] - 2026-12-22
 
-A new web interface. The shutdown logic, the polling, the configuration format and the REST
-endpoints are the same as in 4.7.0; what changed is how the appliance shows them. Updating
-needs no action, and going back to 4.7.0 works with the same `config.yaml`.
+A release about the web interface. The shutdown logic, the polling, the configuration format
+and the REST endpoints are the same as in 4.7.0; what changed is how the appliance shows them.
+Updating needs no action, and going back to 4.7.0 works with the same `config.yaml`.
 
 ### Highlights
+The interface had grown feature by feature. Each release added another card, switch or note,
+until it had become inconsistent and hard to find your way around in, and it never matched
+the logo. This release gives it a new structure and one design. How and when machines are
+shut down has not changed, and updating needs no action.
+
+- **One design, matched to the logo**: the same colors, symbols and controls on every page,
+  from the sign-in to the history, in light and dark. Color now stands for a state, not decoration.
 - **Overview that answers the first question**: one column per UPS, one line per target, and
-  a plug wherever a target is fed. During an outage it adds what happens when, and why.
+  a plug wherever a UPS feeds a target. During an outage it adds what happens when, and why.
 - **Settings as pages instead of one long form**: every UPS, target and notification channel
-  has its own entry in the list on the left. Hints appear at the field they belong to, and
-  leaving with unsaved changes asks first.
+  has its own page. Hints appear at the field they belong to, and mistakes are marked there
+  before anything is saved.
 - **Both manuals rebuilt** in the same design: chapters on the left, a search, and an event
   reference that says what each code means and what to do.
-- **Mistakes are caught before saving**: values outside their limits and incomplete e-mail
-  channels are marked at the field, on every page that needs a correction.
+
+Feedback is welcome: if something is harder to find than before, or missing,
+[open an issue](https://github.com/ffind-dev/pve-ups/issues).
 
 ### Added
 - Overview: supply table with UPS columns, a details window per UPS (readings next to the
