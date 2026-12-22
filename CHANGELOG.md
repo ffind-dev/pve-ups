@@ -62,6 +62,9 @@ needs no action, and going back to 4.7.0 works with the same `config.yaml`.
 - The guest chosen as "this appliance" is no longer lost while site names are being typed.
 - A Backup Server or SSH target with the name of a cluster node is no longer marked as the
   machine that runs PVE-UPS.
+- An e-mail channel without a server, sender or recipient was reported as a critical event
+  about a host the shutdown cannot reach. It is now a warning that nothing is sent to it.
+- Events that point to a settings page use the names of the new pages.
 - Texts that said secrets are stored encrypted: they are in `config.yaml` in plain text,
   readable only by the service.
 - Both manuals: the requirements said PVE-UPS never touches the HA manager, which has not

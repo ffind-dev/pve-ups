@@ -160,6 +160,24 @@ def test_an_enabled_incomplete_target_is_named():
 
 
 @pytest.mark.asyncio
+async def test_an_incomplete_target_is_a_warning_and_no_failed_shutdown():
+    """It used to be reported as CRITICAL, as a host the shutdown cannot reach."""
+    from app.engine import Engine
+
+    eng = Engine(AppConfig(notifications=Notifications(email=[_target(recipients="")])))
+    events = []
+
+    async def record(ev, body, severity):
+        events.append((ev, body, severity))
+
+    eng._emit = record
+    await eng._warn_about_incomplete_entries()
+    [(_, body, severity)] = [e for e in events if "no recipient" in e[1]]
+    assert severity == db.WARNING
+    assert "Settings -> Notifications" in body and "shutdown" not in body
+
+
+@pytest.mark.asyncio
 async def test_a_crawling_mail_server_never_holds_the_shared_thread_pool():
     """SMTP runs on a thread of its own. asyncio's default pool also resolves the host
     names of every shutdown request (loop.getaddrinfo) — a mail server that accepts and

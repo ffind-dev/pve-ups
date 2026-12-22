@@ -2373,7 +2373,7 @@ class Engine:
             else:
                 tail = (
                     "It has no feeding UPS left at all, which means this host will NEVER "
-                    "be shut down. Re-assign it under Settings -> Hosts."
+                    "be shut down. Re-assign it under Settings -> Targets."
                 )
             await self._emit(
                 EV.HOST_UNKNOWN_UPS(f"Host {host.name}: unknown UPS assignment", host=host.key),
@@ -2397,7 +2397,7 @@ class Engine:
                     f"UPS {u.label}: power-off is on, but it feeds no host", ups=u.id
                 ),
                 "No enabled host is assigned to this UPS, so its output is never powered "
-                "off. Assign the hosts it feeds under Settings -> Hosts, or switch the "
+                "off. Assign the hosts it feeds under Settings -> Targets, or switch the "
                 "power-off off.",
                 db.WARNING,
             )
@@ -2413,16 +2413,16 @@ class Engine:
         address, which _node_name_ok() correctly reads as *no verdict* rather than as a
         fault. Until this existed, the first real signal was the next scheduled self-test.
 
-        CRITICAL for the two that break the shutdown, WARNING for a webhook (an alarm that
-        cannot be delivered is not a machine that stays up). Said once per distinct finding
-        and configuration, the same rule as the warnings next door.
+        CRITICAL for the two that break the shutdown, WARNING for a webhook or an e-mail
+        target (an alarm that cannot be delivered is not a machine that stays up). Said once
+        per distinct finding and configuration, the same rule as the warnings next door.
         """
         for kind, label, missing in self.cfg.incomplete_entries():
             line = f"{kind} {label}: {missing}"
             if line in self._incomplete_warned:
                 continue
             self._incomplete_warned.add(line)
-            if kind == "Webhook":
+            if kind in ("Webhook", "E-mail"):
                 tail = (
                     "Nothing is sent to this target. Complete it or switch it off under "
                     "Settings -> Notifications."
@@ -2432,13 +2432,14 @@ class Engine:
                 tail = (
                     "This device is never polled, so it counts as permanently unreachable "
                     "— which is an alarm and, being fail safe, a standing refusal to shut "
-                    "down every host it feeds. Complete it under Settings -> UPS."
+                    "down every host it feeds. Complete it under "
+                    "Settings -> UPS devices."
                 )
                 sev = db.CRITICAL
             else:
                 tail = (
                     "The shutdown cannot reach this host and will only fail during an "
-                    "outage. Complete it, or untick 'active', under Settings -> Hosts."
+                    "outage. Complete it, or untick 'Active', under Settings -> Targets."
                 )
                 sev = db.CRITICAL
             await self._emit(
@@ -3000,7 +3001,7 @@ class Engine:
                 "This appliance's own guest could not be identified "
                 f"({plan.source}), and stopping every guest would have stopped this "
                 "appliance in the middle of the outage. Pick it under Settings -> "
-                "Appliance.",
+                "Triggers.",
             )
             + (
                 " The nodes are shut down without it, which is what earlier releases did."
@@ -4103,7 +4104,7 @@ class Engine:
                 EV.CLUSTER_SELF_GUEST_UNKNOWN(
                     f"Cluster {name}: this appliance's own guest is unknown", cluster=name
                 ),
-                f"{reason} Until it is selected under Settings -> Appliance the "
+                f"{reason} Until it is selected under Settings -> Triggers the "
                 f"cluster-wide guest shutdown is skipped, because stopping every guest "
                 f"would stop this appliance in the middle of the outage. Tick 'not a "
                 f"guest of this cluster' if it really runs elsewhere.",
@@ -4141,7 +4142,7 @@ class Engine:
                     ),
                     f"{guest.label} runs on {guest.node}, but that host is not marked as "
                     f"the one carrying this appliance, so it is not forced to shut down "
-                    f"last. Selecting the guest under Settings -> Appliance sets this "
+                    f"last. Selecting the guest under Settings -> Triggers sets this "
                     f"automatically.",
                     db.WARNING,
                 )

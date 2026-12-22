@@ -1139,7 +1139,7 @@ def _guest_stop_notes(host: PveHostConfig, info: cluster.ClusterInfo) -> list[st
                 "missing": f"The selected guest {ap.self_vmid} does not exist here.",
                 "ambiguous": "Several guests carry this appliance's hostname.",
             }.get(info.self_guest_source, "This appliance's own guest is not selected.")
-            + " Until it is picked under Settings -> Appliance the guests are NOT stopped "
+            + " Until it is picked under Settings -> Triggers the guests are NOT stopped "
             "before the shutdown, because stopping all of them would stop this appliance "
             "too."
         )
