@@ -30,7 +30,7 @@ Shutdown.
 | **Liest die USV über** | SNMP-Netzwerkkarte (RFC 1628, APC PowerNet, CyberPower), einen NUT-Server oder apcupsd (Beta) |
 | **Fährt herunter** | Proxmox VE, Proxmox Backup Server und jede andere Maschine per SSH (Beta) |
 | **Läuft als** | unprivilegierter LXC (rund 256 MB RAM) oder Docker-Container |
-| **Meldet an** | Webhooks (Teams, Slack, Discord, ntfy, eigene), E-Mail, REST/JSON |
+| **Benachrichtigt über** | Webhooks (Teams, Slack, Discord, ntfy, eigene), E-Mail, REST/JSON |
 | **Sprachen** | Oberfläche in Englisch, Deutsch und Italienisch, Handbuch in Englisch und Deutsch |
 
 > [!IMPORTANT]
