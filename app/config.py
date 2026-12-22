@@ -1247,6 +1247,11 @@ class AppConfig(BaseModel):
     # Matters because the self-test schedule is interpreted in the container's local time.
     timezone: str = ""
 
+    # Look for a new release on GitHub once a day (app/release_check.py). Off everywhere
+    # until someone turns it on: an appliance on a management network is not expected to
+    # talk to the internet, and PVE-UPS never does so unasked. The button works either way.
+    update_check: bool = False
+
     # Web UI auth. Read-only endpoints (/api/status, /api/health) are NOT protected.
     ui_password_hash: str = ""
     session_secret: str = Field(default_factory=lambda: secrets.token_hex(32))

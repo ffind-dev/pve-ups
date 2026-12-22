@@ -313,6 +313,18 @@ function checkAppVersion(version) {
     action: { label: t("btn.reload"), run: () => location.reload() } });
 }
 
+// A newer release, if somebody asked for the check (app/release_check.py). Only a link:
+// downloading and uploading stay with the reader.
+const releaseUrl = (version) => "https://github.com/ffind-dev/pve-ups/releases/tag/v" + encodeURIComponent(version);
+
+function drawUpdateNote(version) {
+  const el = $("updateNote");
+  el.hidden = !version;
+  if (!version) return;
+  el.href = releaseUrl(version);
+  setHtml(el, svgIcon("i-sync") + esc(t("app.update", { version })));
+}
+
 // Last snapshot, kept so the settings view can show things only /api/status knows —
 // currently how each webhook's last delivery went.
 let lastStatus = null;
@@ -325,6 +337,7 @@ async function refreshStatus() {
   simSync();
   updateDelivery();
   $("version").textContent = "PVE-UPS " + s.appliance.version;
+  drawUpdateNote(s.appliance.update_available);
   // The tab exists only while the history is recorded; switched off elsewhere (another
   // browser, a backup import), an open History view falls back to the dashboard.
   const histOn = !!s.appliance.history_enabled;
@@ -1805,6 +1818,7 @@ function buildConfig() {
     // field would silently fall back to its default on every save.
     selftest_interval_min: getNum("selftest_interval_min") ?? 1440,
     selftest_log_ok: getChk("selftest_log_ok"),
+    update_check: getChk("update_check"),
     ups: currentUpsList(),
     hosts,
     thresholds: {

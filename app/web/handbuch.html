@@ -672,6 +672,10 @@
           <th scope="row">SSH-Ziele</th>
           <td>deren SSH-Port, meist TCP 22</td>
         </tr>
+        <tr>
+          <th scope="row">github.com, nur für die <a href="#update-check">Prüfung auf eine neue Version</a></th>
+          <td>HTTPS, Port 443</td>
+        </tr>
       </tbody>
     </table></div>
 
@@ -3336,6 +3340,28 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
     </div>
     <p>Alle ändernden Endpunkte (Einstellungen speichern, Test-Shutdown) sind passwortgeschützt.</p>
 
+    <h2 id="monitoring-update">Neue Version</h2>
+    <p>Ist die <a href="#update-check">tägliche Prüfung</a> an, sagt <code>/api/status</code> unter
+    <code>appliance</code>, ob es eine neuere Version gibt:</p>
+    <div class="tw"><table>
+      <thead><tr><th scope="col">Feld</th><th scope="col">Bedeutung</th></tr></thead>
+      <tbody>
+        <tr>
+          <th scope="row"><code>update_check</code></th>
+          <td>ob die tägliche Prüfung an ist. Ist sie aus, sind die beiden anderen immer <code>null</code></td>
+        </tr>
+        <tr>
+          <th scope="row"><code>update_available</code></th>
+          <td>die neuere Version, zum Beispiel <code>"4.9.0"</code>, sonst <code>null</code></td>
+        </tr>
+        <tr>
+          <th scope="row"><code>update_check_error</code></th>
+          <td>warum die letzte Prüfung gescheitert ist, zum Beispiel ohne Internetzugang, sonst
+          <code>null</code></td>
+        </tr>
+      </tbody>
+    </table></div>
+
     <h2 id="monitoring-health">Worauf ein Alarm sinnvoll ist</h2>
     <p><code>/api/health</code> meldet auch diese Felder. Sie sind rein informativ: Ein kaputtes Token macht
     aus dem Endpunkt <i>keine</i> <code>503</code>, weil die Appliance selbst ja weiterarbeitet.</p>
@@ -3382,6 +3408,22 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
     <h1 data-name="Updates und Selbsttest"><svg class="icon" aria-hidden="true"><use href="#i-set"></use></svg>Updates und Selbsttest</h1>
     <p class="lead">Updates im Webinterface hochladen und die Appliance selbst prüfen lassen, ob jedes Ziel
     noch erreichbar ist.</p>
+
+    <h2 id="update-check">Auf eine neue Version prüfen</h2>
+    <p>PVE-UPS fragt nie ungebeten im Internet nach Updates. Unter
+    <i>Einstellungen → System → Update</i> gibt es zwei Wege:</p>
+    <ul>
+      <li><b>„Jetzt prüfen“</b> sieht einmal nach.</li>
+      <li><b>„Täglich nach neuer Version sehen“</b> wiederholt das einmal am Tag, aber nicht während eines
+      Stromausfalls. Das ist anfangs aus.</li>
+    </ul>
+    <p>„Jetzt prüfen“ zeigt das Ergebnis neben dem Knopf, mit Link zur Release-Seite. Ist die tägliche Prüfung
+    an, steht eine neuere Version auch in der Fußzeile, auf der Übersicht und in
+    <a href="#monitoring-update"><code>/api/status</code></a>. Herunterladen und Hochladen bleiben
+    Handarbeit.</p>
+    <p><b>Was übertragen wird:</b> eine Anfrage an die öffentliche Release-Seite auf <code>github.com</code>
+    (TCP 443), ohne Version, Namen oder Einstellungen der Appliance. Wie bei jeder Webseite sieht GitHub die
+    öffentliche IP-Adresse. Ohne Internetzugang meldet die Prüfung nur das, sonst ändert sich nichts.</p>
 
     <h2 id="update-run">Update einspielen</h2>
     <ol class="steps">

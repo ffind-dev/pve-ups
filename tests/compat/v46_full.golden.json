@@ -166,6 +166,7 @@
   },
   "timezone": "Europe/Berlin",
   "ui_password_hash": "",
+  "update_check": false,
   "ups": [
     {
       "community": "pub",

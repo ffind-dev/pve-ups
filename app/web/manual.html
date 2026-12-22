@@ -668,6 +668,10 @@
           <th scope="row">SSH targets</th>
           <td>their SSH port, usually TCP 22</td>
         </tr>
+        <tr>
+          <th scope="row">github.com, only if you <a href="#update-check">look for a new version</a></th>
+          <td>HTTPS, port 443</td>
+        </tr>
       </tbody>
     </table></div>
 
@@ -3263,6 +3267,27 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
     </div>
     <p>All modifying endpoints (saving settings, test shutdown) are password-protected.</p>
 
+    <h2 id="monitoring-update">New version</h2>
+    <p>With the <a href="#update-check">daily check</a> on, <code>/api/status</code> says under
+    <code>appliance</code> whether there is a newer version:</p>
+    <div class="tw"><table>
+      <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+      <tbody>
+        <tr>
+          <th scope="row"><code>update_check</code></th>
+          <td>whether the daily check is on. If it is off, the other two are always <code>null</code></td>
+        </tr>
+        <tr>
+          <th scope="row"><code>update_available</code></th>
+          <td>the newer version, for example <code>"4.9.0"</code>, otherwise <code>null</code></td>
+        </tr>
+        <tr>
+          <th scope="row"><code>update_check_error</code></th>
+          <td>why the last check failed, for example without internet access, otherwise <code>null</code></td>
+        </tr>
+      </tbody>
+    </table></div>
+
     <h2 id="monitoring-health">What you should alert on</h2>
     <p><code>/api/health</code> also reports these fields. They are informational: a broken token does
     <i>not</i> turn the endpoint into <code>503</code>, because the appliance itself is still doing its
@@ -3309,6 +3334,21 @@ curl -s http://&lt;container-ip&gt;:8080/api/status \
     <h1 data-name="Updates and self-test"><svg class="icon" aria-hidden="true"><use href="#i-set"></use></svg>Updates and self-test</h1>
     <p class="lead">Upload updates in the web UI and let the appliance check on its own whether every target
     is still reachable.</p>
+
+    <h2 id="update-check">Look for a new version</h2>
+    <p>PVE-UPS never contacts the internet to look for updates unless you ask for it. Under
+    <i>Settings → System → Update</i> there are two ways:</p>
+    <ul>
+      <li><b>“Check now”</b> looks once.</li>
+      <li><b>“Look for a new version every day”</b> repeats this once a day, but not during a power
+      outage. This is off until you switch it on.</li>
+    </ul>
+    <p>“Check now” shows the result next to the button, with a link to the release page. With the daily check
+    on, a newer version also appears in the footer, on the overview and in
+    <a href="#monitoring-update"><code>/api/status</code></a>. Downloading and uploading it stays up to you.</p>
+    <p><b>What is sent:</b> one request to the public releases page on <code>github.com</code> (TCP 443),
+    without the version, name or any setting of your appliance. As with every web page, GitHub sees the public
+    IP address. Without internet access the check only says so; nothing else changes.</p>
 
     <h2 id="update-run">Install an update</h2>
     <ol class="steps">

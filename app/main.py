@@ -63,7 +63,18 @@ from .engine import Engine, _hostname, host_check_ok
 from .events import EV
 # ``cluster`` and ``proxmox`` are PVE-specific on purpose: both back wizard checks
 # that only exist for a Proxmox VE node. Shutdowns still go through ``targets``.
-from . import cluster, history, notify, proxmox, simulate, sources, ssh, targets, trace
+from . import (
+    cluster,
+    history,
+    notify,
+    proxmox,
+    release_check,
+    simulate,
+    sources,
+    ssh,
+    targets,
+    trace,
+)
 
 log = logging.getLogger("pve-usv")
 
@@ -269,6 +280,13 @@ def _ingest_agent_result() -> Optional[dict]:
     return result
 
 
+def _release_check_wanted() -> bool:
+    """The daily look for a new release: only if switched on, and never during an outage."""
+    return (
+        engine is not None and engine.cfg.update_check and not engine._outage_in_progress()
+    )
+
+
 # --- lifespan ---------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -287,9 +305,13 @@ async def lifespan(app: FastAPI):
         _ingest_agent_result()
     except Exception as exc:  # noqa: BLE001
         log.warning("Ingesting agent result at startup failed: %s", exc)
+    releases = asyncio.create_task(
+        release_check.run_daily(_release_check_wanted), name="pve-usv-release-check"
+    )
     try:
         yield
     finally:
+        releases.cancel()
         if engine:
             await engine.stop()
 
@@ -304,6 +326,13 @@ async def api_status():
     react to warnings/errors from this single (public, secret-free) endpoint."""
     assert engine is not None
     snap = engine.snapshot()
+    # For a monitor, and the quiet note in the web UI. Only with the daily check switched
+    # on: what a single press of the button found is stale the next day and never renewed.
+    # The error tells "nothing new" from "could not ask". Reading this asks nobody.
+    daily = engine.cfg.update_check
+    snap["appliance"]["update_check"] = daily
+    snap["appliance"]["update_available"] = release_check.available() if daily else None
+    snap["appliance"]["update_check_error"] = release_check.state()["error"] if daily else None
     try:
         snap["events"] = db.events_since(hours=48)
         snap["events_summary"] = db.severity_counts_since(hours=48)
@@ -657,6 +686,7 @@ def _merge_config(incoming: dict, existing: AppConfig) -> AppConfig:
     # A form that does not know the history section (a cached app.js from before it
     # existed) keeps what is stored, instead of switching it to the default.
     data.setdefault("history", existing.history.model_dump())
+    data.setdefault("update_check", existing.update_check)
 
     # Never overwrite auth/session material from the config form.
     data["ui_password_hash"] = existing.ui_password_hash
@@ -1721,6 +1751,7 @@ async def api_update_status():
             "pending": [],
             "log_tail": None,
             "agent_drainer": None,
+            "check": release_check.state(),
         }
     # Ingesting here makes the outcome show up in the event log even if the user never
     # left the settings page open during the restart.
@@ -1739,7 +1770,14 @@ async def api_update_status():
         "pending": pending,
         "log_tail": log_tail,
         "agent_drainer": _agent_drainer_active(),
+        "check": release_check.state(),
     }
+
+
+@app.post("/api/update/check", dependencies=[Depends(require_auth)])
+async def api_update_check():
+    """Look for a new release now. Only looks: downloading and uploading stay manual."""
+    return await release_check.check()
 
 
 @app.post("/api/update/upload", dependencies=[Depends(require_auth)])

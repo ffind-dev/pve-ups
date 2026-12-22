@@ -111,8 +111,8 @@ function setBanner(el, b) {
 }
 
 // --- result line ------------------------------------------------------------------------
-// What a button did, right next to it. ``state``: "ok", "bad", "busy" or "hint".
-const SAY = { ok: ["ok", "i-check"], bad: ["crit", "i-stop"], hint: ["hot", "i-alert"], busy: ["none", "i-clock"] };
+// What a button did, right next to it. ``state``: "ok", "bad", "busy", "hint" or "news".
+const SAY = { ok: ["ok", "i-check"], bad: ["crit", "i-stop"], hint: ["hot", "i-alert"], busy: ["none", "i-clock"], news: ["info", "i-sync"] };
 function say(el, state, text) {
   if (!el) return;
   el.hidden = !text;

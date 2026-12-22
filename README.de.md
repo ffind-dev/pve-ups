@@ -266,6 +266,11 @@ Rechte für Cluster, Ceph, zwei Räume und das Abschalten der USV.
 **Einstellungen → System** hochladen. Die Konfiguration bleibt erhalten, und vor jedem Update
 wird eine Kopie davon angelegt. Mit Docker das neue Image ziehen.
 
+**Kein Nach-Hause-Telefonieren:** PVE-UPS fragt nie ungebeten im Internet nach Updates. **Jetzt
+prüfen** sieht einmal auf GitHub nach einer neueren Version; eine tägliche Prüfung lässt sich
+einschalten und ist anfangs aus. Beides zeigt nur einen Link; mit der täglichen
+Prüfung meldet auch `/api/status` eine neue Version.
+
 > [!NOTE]
 > Das Produkt heißt PVE-UPS, Dienst und Pfade heißen `pve-usv` (`systemctl status pve-usv`,
 > `/etc/pve-usv/config.yaml`, `/var/lib/pve-usv/`). So bleiben bestehende Installationen

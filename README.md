@@ -258,6 +258,10 @@ Download `pve-usv-<version>.tar.gz` from the
 **Settings → System**. The configuration is kept, and a copy of it is made before every update.
 With Docker, pull the new image.
 
+**No calling home:** PVE-UPS never contacts the internet to look for updates unless you ask for it.
+**Check now** looks once for a newer release on GitHub; a daily check can be switched on and is off
+by default. Both only show a link; with the daily check on, `/api/status` reports a new version too.
+
 > [!NOTE]
 > The product is called PVE-UPS, while the service and its paths are named `pve-usv`
 > (`systemctl status pve-usv`, `/etc/pve-usv/config.yaml`, `/var/lib/pve-usv/`). That keeps

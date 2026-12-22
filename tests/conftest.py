@@ -21,3 +21,19 @@ def _isolated_engine_state(tmp_path, monkeypatch):
 
     monkeypatch.setattr(engine, "STATE_PATH", tmp_path / "engine-state.json")
     monkeypatch.setattr(history, "HISTORY_PATH", tmp_path / "history.db")
+
+
+@pytest.fixture(autouse=True)
+def _no_release_check(monkeypatch):
+    # Tests never ask GitHub, and what one of them "found" is forgotten afterwards.
+    import httpx
+
+    from app import release_check
+
+    def refuse(request):
+        raise AssertionError(f"a test tried to reach {request.url}")
+
+    monkeypatch.setattr(release_check, "_client",
+                        lambda: httpx.AsyncClient(transport=httpx.MockTransport(refuse)))
+    for name in ("_latest", "_checked_at", "_error", "_asked"):
+        monkeypatch.setattr(release_check, name, None)

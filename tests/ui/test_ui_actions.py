@@ -324,3 +324,66 @@ def test_a_guest_list_that_cannot_be_read_says_so(open_ui, devices):
     devices.answer("/api/cluster/guests", {"detail": "Invalid host settings"}, status=400)
     ui.click("ap_reload")
     ui.wait_for(lambda: "Invalid host settings" in ui.text("ap_self_state"), "the refusal")
+
+
+# --- looking for a new release ---------------------------------------------------------------
+RELEASES = "https://github.com/ffind-dev/pve-ups/releases"
+
+
+def _found(available=None, error=None):
+    return {"available": available, "latest": available or "4.7.0", "error": error,
+            "checked_at": 1_790_000_000,
+            "url": f"{RELEASES}/tag/v{available}" if available else RELEASES}
+
+
+@pytest.mark.parametrize("lang", ["en", "de", "it"])
+@pytest.mark.parametrize("deployment", ["lxc", "docker"])
+@pytest.mark.parametrize("answer, state, key, link", [
+    (_found("4.99.0"), "news", "app.update", RELEASES + "/tag/v4.99.0"),
+    (_found(), "ok", "msg.upd_current", None),
+    (_found(error="no connection (ConnectError)"), "hint", "msg.upd_check_failed", RELEASES),
+])
+def test_the_button_says_what_it_found(
+        answer, state, key, link, lang, deployment, open_ui, appliance, devices):
+    if deployment == "docker":
+        appliance.docker()
+    ui = open_ui(base(), lang=lang).open_settings()
+    ui.page.evaluate("showPage('system')")
+    msg = ui.page.locator("#updCheckMsg")
+    assert not msg.is_visible(), "nothing is claimed before the first look"
+    assert devices.sent("/api/update/check") == [], "opening the page asks nobody"
+    devices.answer("/api/update/check", answer)
+    ui.page.locator("#updCheckBtn").click()
+    ui.wait_for(lambda: msg.get_attribute("data-state") == state, "the answer")
+    start = ui.page.evaluate("k => t(k, {version: '4.99.0', time: '', err: ''})", key)
+    assert start.strip() in msg.inner_text()
+    links = msg.locator("a")
+    assert links.count() == (1 if link else 0)
+    if link:
+        assert links.get_attribute("href") == link
+        assert (links.get_attribute("target"), links.get_attribute("rel")) == ("_blank", "noopener")
+    assert ui.page.locator("#updCheckBtn").is_enabled()
+    assert not ui.page.locator("#discardBtn").is_visible(), "looking is no change to save"
+
+
+def test_a_new_release_is_named_quietly_and_only_after_signing_in(open_ui, appliance, monkeypatch):
+    ui = open_ui(base())
+    note, fact = ui.page.locator("#updateNote"), ui.page.locator('[data-fact="update"]')
+    assert not note.is_visible() and fact.count() == 0
+    monkeypatch.setattr(main.release_check, "_latest", (4, 99, 0))
+    ui.goto()
+    fact_any = ui.page.locator("[data-fact]")
+    fact_any.first.wait_for()
+    assert not note.is_visible() and fact.count() == 0, "only with the daily check on"
+    monkeypatch.setattr(main.engine.cfg, "update_check", True)
+    ui.goto()
+    note.wait_for()
+    for link in (note, fact.locator("a")):
+        assert link.get_attribute("href") == RELEASES + "/tag/v4.99.0"
+        assert link.get_attribute("rel") == "noopener"
+    assert "4.99.0" in note.inner_text() and "4.99.0" in fact.inner_text()
+    banners = ui.page.locator(".banner:visible").all_inner_texts()
+    assert not [b for b in banners if "4.99.0" in b], "no banner for this"
+    signed_out = open_ui(login=False)
+    signed_out.page.locator("#login").wait_for()
+    assert not signed_out.page.locator("#updateNote").is_visible()

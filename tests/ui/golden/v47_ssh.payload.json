@@ -169,6 +169,7 @@
     "unreachable_alarm_after_polls": 3
   },
   "timezone": "",
+  "update_check": false,
   "ups": [
     {
       "community": "**********",

@@ -377,6 +377,9 @@
 </section>
 <section class="sect" id="updCard"><h2><svg class="icon"><use href="#i-sync"></use></svg><span data-i18n="sec.update">Update</span></h2>
   <div class="field wide"><span class="lbl"><span data-i18n="lbl.upd_current">Installed</span></span><div><b id="upd_version" class="lh">–</b></div></div>
+  <div class="field wide"><span class="lbl"><span data-i18n="lbl.upd_latest">Latest version</span></span><div><button type="button" id="updCheckBtn" class="btn"><svg class="icon"><use href="#i-sync"></use></svg><span data-i18n="btn.upd_check">Check now</span></button>
+<p class="fmsg" id="updCheckMsg" role="status" hidden></p></div></div>
+  <div class="field"><span></span><div><label class="check"><input id="update_check" aria-describedby="update_check_h" type="checkbox" /><span data-i18n="lbl.update_check">Look for a new version every day</span></label></div><div class="hint" id="update_check_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.update_check">Asks github.com once a day. Off means: PVE-UPS only looks when you press the button.</span></span></div></div>
   <!-- Both extensions AND MIME types: Safari maps extensions to UTIs and does not
        recognise the compound ".tar.gz", which greys the file out in the picker. ".tar" is
        listed because Safari unpacks the archive on download. -->
@@ -400,7 +403,7 @@
     </section>
   </main>
 
-  <footer class="foot"><span id="version">PVE-UPS</span><span>© 2026 Florian Finder</span>
+  <footer class="foot"><span id="version">PVE-UPS</span><a id="updateNote" target="_blank" rel="noopener" hidden></a><span>© 2026 Florian Finder</span>
     <a href="https://github.com/ffind-dev/pve-ups" target="_blank" rel="noopener"><svg class="icon"><use href="#i-git"></use></svg>GitHub</a></footer>
 
   <div class="savebar" id="saveBar" hidden><div>

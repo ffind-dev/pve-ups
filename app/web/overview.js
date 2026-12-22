@@ -451,8 +451,8 @@ function clusterFacts(c) {
 
 function applianceFacts(s) {
   const a = s.appliance, out = [];
-  const add = (name, tone, icon, title, text) =>
-    out.push(`<div class="t-${tone}" data-fact="${name}">${svgIcon(icon)}<div>${esc(title)}<small>${esc(text)}</small></div></div>`);
+  const add = (name, tone, icon, title, text, link) => out.push(`<div class="t-${tone}" data-fact="${name}">${svgIcon(icon)}<div>${esc(title)}<small>${
+    link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text)}</small></div></div>`);
   const tested = (s.hosts || []).filter((h) => h.last_test_at);
   const detail = a.last_selftest_at ? t("app.selftest_detail", { time: fmtTs(a.last_selftest_at, "minute"),
     ok: tested.filter((h) => !h.last_test_error).length, n: tested.length }) : "";
@@ -475,6 +475,9 @@ function applianceFacts(s) {
   const days = Math.floor(a.uptime_s / 86400);
   add("uptime", "none", "i-clock", days > 1 ? t("app.uptime_many", { n: days }) : days ? t("app.uptime_one")
     : t("app.uptime_today", { time: fmtUptime(a.uptime_s) }), fmtTs(Date.now() / 1000 - a.uptime_s, "minute"));
+  if (a.update_available) {
+    add("update", "info", "i-sync", t("app.update", { version: a.update_available }), t("app.update_open"), releaseUrl(a.update_available));
+  }
   return out.join("");
 }
 

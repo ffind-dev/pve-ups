@@ -344,6 +344,7 @@ SETTINGS = {
     "selftest_hour": Probe("selftest_hour", "4", 4),
     "selftest_interval_min": Probe("selftest_interval_min", "360", 360),
     "selftest_log_ok": Probe("selftest_log_ok", False),
+    "update_check": Probe("update_check", True),
     "thresholds.on_battery_seconds": Probe("th_on_battery_seconds", "900", 900),
     "thresholds.runtime_below_minutes": Probe("th_runtime_below_minutes", "12", 12),
     "thresholds.charge_below_percent": Probe("th_charge_below_percent", "35", 35),

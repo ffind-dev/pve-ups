@@ -401,6 +401,7 @@ async function loadConfig() {
   // "on", so treat an absent one as on rather than letting the checkbox render unticked and
   // then save that back as an opt-out the user never made.
   setChk("selftest_log_ok", c.selftest_log_ok !== false);
+  setChk("update_check", !!c.update_check);
   const hc = c.history || {};
   setChk("hist_enabled", hc.enabled !== false);
   setVal("hist_retention_days", hc.retention_days || 90);
@@ -560,10 +561,31 @@ $("importFile").onchange = async () => {
 let activeUpdateJob = null;  // job_id of the upload we are currently tracking
 let updateStartedAt = null;  // ms timestamp of the current upload, for stuck-queue detection
 
+// What the last look at the releases page found. Nothing is claimed before the first one.
+function drawReleaseCheck(c) {
+  const el = $("updCheckMsg");
+  if (!c || !c.checked_at) { say(el, "", ""); return; }
+  if (c.error) say(el, "hint", t("msg.upd_check_failed", { err: c.error }));
+  else if (c.available) say(el, "news", t("app.update", { version: c.available }));
+  else { say(el, "ok", t("msg.upd_current", { time: fmtTs(c.checked_at, "minute") })); return; }
+  el.insertAdjacentHTML("beforeend", `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(t("app.update_open"))}</a>`);
+}
+
+$("updCheckBtn").onclick = async () => {
+  $("updCheckBtn").disabled = true;
+  say($("updCheckMsg"), "busy", t("msg.testing"));
+  try {
+    drawReleaseCheck(await api("/api/update/check", "POST"));
+    refreshStatus();
+  } catch (e) { say($("updCheckMsg"), "bad", e.message); }
+  $("updCheckBtn").disabled = false;
+};
+
 async function refreshUpdateStatus() {
   let r;
   try { r = await api("/api/update/status"); } catch (_) { return null; }
   $("upd_version").textContent = r.version;
+  drawReleaseCheck(r.check);
   if (deployment === "docker") return r;  // no agent queue/log to render; UI shows guidance instead
 
   // diagnose block (read-only): queue + agent log tail

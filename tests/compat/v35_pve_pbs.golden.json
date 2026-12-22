@@ -103,6 +103,7 @@
   },
   "timezone": "",
   "ui_password_hash": "",
+  "update_check": false,
   "ups": [
     {
       "community": "public",

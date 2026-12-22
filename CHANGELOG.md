@@ -12,9 +12,10 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [4.8.0] - 2026-12-22
 
-A release about the web interface. The shutdown logic, the polling, the configuration format
-and the REST endpoints are the same as in 4.7.0; what changed is how the appliance shows them.
-Updating needs no action, and going back to 4.7.0 works with the same `config.yaml`.
+A release about the web interface. The shutdown logic and the polling are the same as in 4.7.0;
+what changed is how the appliance shows them. The configuration has one new, optional setting
+(`update_check`), and the REST endpoints only gained fields. Updating needs no action, and going
+back to 4.7.0 works with the same `config.yaml`.
 
 ### Highlights
 The interface had grown feature by feature. Each release added another card, switch or note,
@@ -49,6 +50,11 @@ Feedback is welcome: if something is harder to find than before, or missing,
 - Settings: warnings for combinations that leave a machine running, among them no trigger
   condition at all, a target that is switched off, and a self-test that is switched off.
 - Settings: the **time zone is a list** instead of a free text field.
+- Settings: **look for a new version** on GitHub, strictly opt-in. "Check now" asks once; a daily
+  check can be switched on and is off on every installation. The request carries nothing about
+  the appliance, and the result is only a link: downloading and uploading stay manual. With the
+  daily check on, a new version also shows in the footer, on the overview and, for monitoring,
+  in `/api/status` (`appliance.update_check`, `update_available`, `update_check_error`).
 - First start: the new password is entered twice.
 - Light and dark logo, favicon, and an own font (Source Sans 3, SIL Open Font License),
   delivered by the appliance. The interface still loads nothing from the internet.
