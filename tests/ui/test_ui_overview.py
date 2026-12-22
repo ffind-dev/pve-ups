@@ -426,3 +426,24 @@ def test_settings_without_a_session_lead_back_to_the_login(open_ui):
     ui.page.context.clear_cookies()
     ui.request_view("settings")
     ui.wait_for(lambda: ui.screen() == "login", "the sign-in page")
+
+
+@pytest.mark.parametrize("n, fits", [(4, True), (6, True), (9, False)])
+def test_the_state_of_a_target_stays_in_view_with_many_ups(n, fits, open_ui, appliance):
+    """More columns than fit scroll between the target and its state, which stay put."""
+    first = base()["ups"][0]
+    ups = [{**first, "id": f"ups{i}", "name": f"Serverraum {i}"} for i in range(1, n + 1)]
+    engine = start(appliance, ups=ups)
+    battery(engine)
+    ui = open_ui(lang="de")
+    show(ui, engine)
+    seen = ui.page.evaluate("""() => {
+      const s = document.querySelector("#dashboard .supply"), box = s.parentElement;
+      const inside = (sel) => { const a = s.querySelector(sel).getBoundingClientRect(),
+        b = box.getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1; };
+      const both = () => inside(".line:not(.top) > .who") && inside(".line:not(.top) > .state");
+      const start = both(); box.scrollLeft = 9999;
+      return { fits: s.scrollWidth <= box.clientWidth, start, end: both() };
+    }""")
+    assert seen["fits"] is fits
+    assert seen["start"] and seen["end"]

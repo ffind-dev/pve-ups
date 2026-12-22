@@ -308,7 +308,7 @@ body.signed-out main { align-items: center; justify-content: center; }
 
 /* supply: one column per UPS, one line per target */
 .supply { display: grid; padding: 12px 7px; min-width: min-content; --w: 270px; grid-template-columns: max-content repeat(var(--n), minmax(var(--w), 1fr)) max-content; }
-.supply.many { --w: 200px; }
+.supply.many { --w: 130px; }
 .supply .line { display: contents; }
 .supply .line > * { position: relative; min-width: 0; min-height: 39px; padding: 0 5px; display: flex; align-items: center; border-top: 1px solid var(--line); }
 .supply .line.top > * { border-top: 0; padding-bottom: 9px; align-items: stretch; }
@@ -325,6 +325,11 @@ body.signed-out main { align-items: center; justify-content: center; }
 /* the outer columns take what their longest line needs: a countdown must never be cut off */
 .supply .line > .who { min-width: 170px; }
 .supply .line > .state { min-width: 165px; white-space: nowrap; }
+/* with many UPS devices the columns scroll between the target and its state */
+@media (min-width: 761px) {
+  .supply .line > .state, .supply .line.top > .cap:last-child { position: sticky; right: 0; z-index: 3; background: var(--panel); }
+  .supply .line.top > .cap:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel); }
+}
 /* the open details lie above the rows that follow */
 .supply .pop-open { z-index: 4; }
 .supply .state .tone { padding-left: 2px; }
