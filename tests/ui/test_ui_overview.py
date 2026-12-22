@@ -459,5 +459,7 @@ def test_a_large_screen_is_used_when_there_are_many_ups(n, wide, open_ui, applia
     ui.show("dashboard")
     assert (ui.page.evaluate(width) > 1800) is wide
     assert ui.page.evaluate(fits)
+    ui.show("history")
+    assert ui.page.evaluate(width) > 1800
     ui.show("settings")  # forms and text keep their readable width
     assert ui.page.evaluate(width) < 1300

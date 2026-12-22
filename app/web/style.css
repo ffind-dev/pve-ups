@@ -286,7 +286,8 @@ table { border-collapse: separate; border-spacing: 0; }
 .armed.dry { background: var(--info-fill); padding: 0 9px; border-radius: var(--r); min-height: 26px; }
 
 main { flex: 1 0 auto; width: 100%; max-width: 1248px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
-/* more UPS columns than fit: a large screen gives them the room it has */
+/* a large screen gives its room to the charts, and to more UPS columns than fit */
+body:has(main > #history:not([hidden])) :is(main, .foot),
 body:has(main > :is(#dashboard, #simulation):not([hidden]) .supply.wide) :is(main, .foot) { max-width: 1920px; }
 main > section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .foot { margin: 0 auto; width: 100%; max-width: 1248px; padding: 12px 16px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: var(--fs-s); color: var(--muted); }
