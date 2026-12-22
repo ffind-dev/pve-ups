@@ -4836,6 +4836,7 @@ class Engine:
         # "On battery" in the same sense the rest of the engine uses it: the device says so,
         # or we watched it go and have not seen it come back (which covers a blind outage).
         _on_battery = st.on_battery or rt.on_battery_since is not None
+        limits = self.cfg.effective_thresholds(u)
         return {
             "id": u.id,
             "name": u.label,
@@ -4879,6 +4880,13 @@ class Engine:
             "trigger_reason": rt.trigger_reason,
             "countdown_remaining_s": self._ups_countdown_remaining_s(u, rt),
             "comm_loss_remaining_s": self._ups_comm_loss_remaining_s(u, rt),
+            # The thresholds in effect for this UPS, own overrides applied (display only).
+            "limits": {
+                "on_battery_seconds": limits.on_battery_seconds,
+                "runtime_below_minutes": limits.runtime_below_minutes,
+                "charge_below_percent": limits.charge_below_percent,
+                "on_battery_low": limits.on_battery_low,
+            },
             "alarm": rt.alarm_active,
             # What keeps this entry from being polled at all, or None. Told apart from
             # "error" on purpose: that one is why the last read failed, this one is why

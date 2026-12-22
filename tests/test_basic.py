@@ -799,6 +799,19 @@ def test_the_elapsed_source_is_own_or_nothing():
         assert eng._ups_elapsed_source(eng.ups_rt["u"]) is None
 
 
+def test_the_snapshot_names_the_thresholds_in_effect_for_a_ups():
+    """The overview marks a reading against its limit; an override has to win there too."""
+    eng = _ups_engine(Thresholds(on_battery_seconds=300, charge_below_percent=None))
+    ups = eng.cfg.ups_by_id("u")
+    general = {"on_battery_seconds": 300, "runtime_below_minutes": 10,
+               "charge_below_percent": None, "on_battery_low": True}
+    assert eng._ups_snapshot(ups, eng.ups_rt["u"])["limits"] == general
+    ups.overrides.on_battery_seconds = 60
+    ups.overrides.on_battery_low = False
+    assert eng._ups_snapshot(ups, eng.ups_rt["u"])["limits"] == {
+        **general, "on_battery_seconds": 60, "on_battery_low": False}
+
+
 def test_seconds_on_battery_is_not_reported_while_the_ups_is_on_mains():
     """Issue #25's second symptom: "on battery for days" on a UPS sitting on mains."""
     eng = _ups_engine(Thresholds())
