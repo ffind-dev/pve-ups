@@ -127,7 +127,7 @@ Alles andere funktioniert wie im LXC.
 |---|---|---|---|
 | Typ | Proxmox VE | Proxmox Backup Server | SSH (Beta) |
 | Adresse | `https://<ip>:8006` | `https://<ip>:8007` | Host und Port |
-| Zugang | API-Token | API-Token | Schlüsselpaar oder Kennwort |
+| Zugang | API-Token | API-Token | Schlüsselpaar oder Passwort |
 | Recht | `Sys.PowerMgmt` auf `/nodes` | `Sys.PowerManagement` auf `/system/status` | darf den Shutdown-Befehl ausführen |
 
 Jedes Ziel braucht **seine eigene Adresse**. Der Shutdown geht an die Maschine dahinter, und

@@ -214,8 +214,10 @@ input[type="range"] { accent-color: var(--inv); }
 .result { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 7px; padding: 6px 10px; border-radius: var(--r); background: var(--tb); overflow-wrap: anywhere; }
 .result > .icon { color: var(--t); margin-top: 2px; }
 .result.old { opacity: .55; }
-.note { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border-left: 3px solid var(--ts); background: var(--tb); max-width: 740px; margin: 6px 0; }
-.note > .icon { color: var(--t); margin-top: 2px; }
+/* remark on a whole section: looks like the one at a field and sits in the same column */
+.note { display: flex; align-items: flex-start; gap: 6px; max-width: 740px; padding: 4px 0; color: var(--t); }
+.note > .icon { margin-top: 2px; }
+.sect .note { padding-left: 216px; }
 
 /* panel and table */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); min-width: 0; }
@@ -588,6 +590,7 @@ svg.hist { display: block; width: 100%; user-select: none; }
 
   .field, .field.wide { grid-template-columns: minmax(0, 1fr); padding: 5px 0; }
   .field > .lbl { padding: 0 0 3px; }
+  .sect .note { padding-left: 0; }
   .field > .hint { grid-column: 1; visibility: visible; display: none; }
   .field:focus-within > .hint, .field.wide > .hint { display: block; }
   .field > .hint > span { position: static; max-width: none; padding: 4px 0 0; }

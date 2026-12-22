@@ -1510,7 +1510,7 @@ chmod 0440 /etc/sudoers.d/pve-ups</code></pre>
       </li>
       <li><b>Ziel in PVE-UPS anlegen</b>
         <p>Typ <b>SSH</b>, Adresse, Port, Benutzer <code>upsshutdown</code>, Anmeldung <b>Schlüsselpaar</b>,
-        sudo <b>sudo ohne Kennwort</b>, Shutdown-Befehl <b>systemd</b>. <b>„Neues Schlüsselpaar“</b>
+        sudo <b>sudo ohne Passwort</b>, Shutdown-Befehl <b>systemd</b>. <b>„Neues Schlüsselpaar“</b>
         drücken. Die Seite zeigt eine Zeile wie diese:</p>
         <div class="code"><div><span>Zeile für authorized_keys</span></div>
 <pre><code>restrict,command="sudo -n systemctl poweroff" ssh-ed25519 AAAA… pve-ups-nas01</code></pre>
@@ -1616,7 +1616,7 @@ chmod 0440 /etc/sudoers.d/pve-ups</code></pre>
         <tr>
           <th scope="row">Der Host-Key ist gepinnt</th>
           <td>An einen Server, dessen Schlüssel nicht bestätigt ist, geht nichts. Ein geänderter Schlüssel
-          (Neuinstallation oder etwas anderes unter der Adresse) wird abgewiesen: kein Kennwort, kein
+          (Neuinstallation oder etwas anderes unter der Adresse) wird abgewiesen: kein Passwort, kein
           Befehl. Der Test bietet den neuen Schlüssel dann zur Bestätigung an.</td>
         </tr>
         <tr>
@@ -1645,11 +1645,11 @@ chmod 0440 /etc/sudoers.d/pve-ups</code></pre>
         </div>
       </details>
       <details class="fold" open>
-        <summary>Anmeldung mit Kennwort</summary>
+        <summary>Anmeldung mit Passwort</summary>
         <div>
-          <p>Für Systeme, die keine Schlüssel annehmen, die Anmeldung „Kennwort“ wählen. Der gepinnte
-          Host-Key schützt dann auch das Kennwort.</p>
-          <p><b>sudo mit Kennwort</b> schickt das Kennwort über die Standardeingabe des Befehls, nie über
+          <p>Für Systeme, die keine Schlüssel annehmen, die Anmeldung „Passwort“ wählen. Der gepinnte
+          Host-Key schützt dann auch das Passwort.</p>
+          <p><b>sudo mit Passwort</b> schickt das Passwort über die Standardeingabe des Befehls, nie über
           die Befehlszeile, wo andere Benutzer es sehen könnten.</p>
         </div>
       </details>
