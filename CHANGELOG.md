@@ -10,7 +10,60 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-22
+
+A new web interface. The shutdown logic, the polling, the configuration format and the REST
+endpoints are the same as in 4.7.0; what changed is how the appliance shows them. Updating
+needs no action, and going back to 4.7.0 works with the same `config.yaml`.
+
+### Highlights
+- **Overview that answers the first question**: one column per UPS, one line per target, and
+  a plug wherever a target is fed. During an outage it adds what happens when, and why.
+- **Settings as pages instead of one long form**: every UPS, target and notification channel
+  has its own entry in the list on the left. Hints appear at the field they belong to, and
+  leaving with unsaved changes asks first.
+- **Both manuals rebuilt** in the same design: chapters on the left, a search, and an event
+  reference that says what each code means and what to do.
+- **Mistakes are caught before saving**: values outside their limits and incomplete e-mail
+  channels are marked at the field, on every page that needs a correction.
+
+### Added
+- Overview: supply table with UPS columns, a details window per UPS (readings next to the
+  trigger they are compared with), and highlighting of everything connected to the selected
+  UPS or target.
+- Overview: the sequence of an outage - power gone, trigger, stages, targets that keep
+  running and on which UPS. The simulation and the replay show the same sequence.
+- Sign-in page: state of every UPS without logging in, from the public `/api/status`.
+- Settings: an unsaved-changes notice with "Discard", and a question before leaving the page.
+- Settings: values are checked against the limits of the configuration before saving, and
+  active e-mail channels need a server, a sender and a recipient. Every entry that needs a
+  correction is marked in the list; the first one is opened.
+- Settings: warnings for combinations that leave a machine running, among them no trigger
+  condition at all, a target that is switched off, and a self-test that is switched off.
+- Settings: the **time zone is a list** instead of a free text field.
+- First start: the new password is entered twice.
+- Light and dark logo, favicon, and an own font (Source Sans 3, SIL Open Font License),
+  delivered by the appliance. The interface still loads nothing from the internet.
+- `/api/status`: `limits` per UPS, the thresholds in effect after applying its overrides.
+- Browser tests for the interface (`tests/ui`, extra `ui`), run in CI: saved data for
+  configurations from 2.x to 4.7, every refusal, warnings, questions, states and widths.
+
+### Changed
+- Names in the interface: "Dashboard" is now "Overview", "Host" is "Target", and the "Node"
+  field of a target is "Name".
+- The kind of a notification channel (webhook or e-mail) is chosen when it is added.
+- The worst-case time of the cluster preparation is the time until the first node goes down,
+  which is what the trigger has to leave room for.
+- History: the grid of runtime and power uses round steps.
+
 ### Fixed
+- Changing the type of a stored target no longer saves it without the secret it needs: the
+  new type asks for it.
+- The guest chosen as "this appliance" is no longer lost while site names are being typed.
+- A Backup Server or SSH target with the name of a cluster node is no longer marked as the
+  machine that runs PVE-UPS.
+- Texts that said secrets are stored encrypted: they are in `config.yaml` in plain text,
+  readable only by the service.
 - Both manuals: the requirements said PVE-UPS never touches the HA manager, which has not
   been true since the cluster preparation of 4.0.0. Two cross references named a chapter
   that does not exist or the wrong number, and the German manual used the internal name
@@ -1727,7 +1780,8 @@ keep working).
   needs; a legacy `notifications.smtp` config key is ignored on load and dropped on the
   next save.
 
-[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.7.0...HEAD
+[Unreleased]: https://github.com/ffind-dev/pve-ups/compare/v4.8.0...HEAD
+[4.8.0]: https://github.com/ffind-dev/pve-ups/compare/v4.7.0...v4.8.0
 [4.7.0]: https://github.com/ffind-dev/pve-ups/compare/v4.6.0...v4.7.0
 [4.6.0]: https://github.com/ffind-dev/pve-ups/compare/v4.5.1...v4.6.0
 [4.5.1]: https://github.com/ffind-dev/pve-ups/compare/v4.5.0...v4.5.1
