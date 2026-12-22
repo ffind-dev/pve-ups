@@ -507,7 +507,7 @@ I18N.it = {
   "hint.w_format.custom": "Definire contenuto e content type. I segnaposto vengono solo sostituiti, nulla viene calcolato.",
   "hint.min_severity": "Ciò che sta sotto compare solo nel registro eventi.",
   "hint.config_hints": "Suggerimenti su una configurazione che funziona. I guasti arrivano anche senza questa spunta.",
-  "hint.test_message": "Usa i valori inseriti qui, anche non salvati. “Invia da” non si applica.",
+  "hint.test_message": "Il messaggio di prova usa i valori inseriti qui, anche non salvati. “Invia da” non si applica.",
   "hint.w_content_type": "Se contiene “json”, i valori vengono adattati di conseguenza.",
   "hint.w_template": "Solo i segnaposto vengono sostituiti, tutto il resto è inviato così com'è.",
   "hint.w_auth_name": "Per esempio “Authorization” per un topic ntfy protetto. Vuoto significa nessun header.",

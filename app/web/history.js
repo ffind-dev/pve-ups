@@ -98,7 +98,8 @@ function seriesVar(i) { return `var(--series-${(i % HIST_SERIES) + 1})`; }
 function niceMax(v) {
   if (!(v > 0)) return 10;
   const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  // Every value splits into the four grid steps without odd decimals.
+  for (const m of [1, 1.2, 1.6, 2, 2.4, 3.2, 4, 6, 8, 10]) if (m * p >= v) return m * p;
   return 10 * p;
 }
 

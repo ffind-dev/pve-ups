@@ -75,7 +75,7 @@ const simStateText = (state) => {
 const simDead = (state) => state === "triggered" || state === "lost_triggered";
 
 // The columns at one step. ``readings``: what the simulated UPS report (simulation only).
-function simSupply(r, s, readings, live) {
+function simSupply(r, s, readings) {
   const now = s.ups || {};
   return {
     ups: (r.ups || []).map((u) => {
@@ -87,7 +87,7 @@ function simSupply(r, s, readings, live) {
     targets: (r.hosts || []).map((h) => {
       const st = (s.hosts || {})[h.key] || {}, feeds = h.feeds || [], w = (r.why || []).find((x) => x.key === h.key) || {};
       const out = feeds.filter((f) => (now[f] || "mains") !== "mains");
-      const type = live && (((lastStatus && lastStatus.hosts) || []).find((x) => x.id === h.key) || {}).type;
+      const type = (((lastStatus && lastStatus.hosts) || []).find((x) => x.id === h.key) || {}).type;
       return { id: h.key, name: h.name + (h.this_host ? " ★" : ""), icon: TYPE_ICONS[type] || "i-server",
         sub: [h.cluster ? t("sim.chip.cluster", { name: h.cluster }) : "", h.site].filter(Boolean).join(" · "),
         policy: policyWord(feeds, w.policy), feeds, half: out.length < feeds.length && w.policy !== "any" ? out : [],
@@ -243,7 +243,7 @@ class OutageView {
     const course = simCourse(result, idx, o);
     setHtml(this.course, course);
     this.root.querySelector(".o-course").hidden = !course;
-    this.supply.update(simSupply(result, s || {}, pinned ? null : result.readings, !this.opts.replay));
+    this.supply.update(simSupply(result, s || {}, pinned ? null : result.readings));
     const line = simClusterLine(s || {});
     setHtml(this.chips, line);
     this.chips.hidden = !line;

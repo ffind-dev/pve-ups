@@ -446,7 +446,7 @@
   <a class="skip" href="#content">Skip to content</a>
   <header class="top">
     <a class="logo" href="#was" aria-label="PVE-UPS Manual"><svg aria-hidden="true" viewBox="0 0 196 44"><use href="#logo"></use></svg></a>
-    <span>Manual</span><span class="ver">4.7.0</span>
+    <span>Manual</span><span class="ver">4.8.0</span>
     <div class="tools">
       <a class="homelink" id="homeLink" href="/" aria-label="To the interface" hidden><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg><span>To the interface</span></a>
       <button class="themebtn" type="button" id="themeBtn"><svg class="icon" aria-hidden="true"><use id="themeUse" href="#i-auto"></use></svg></button>
@@ -4589,6 +4589,19 @@ systemctl start pve-usv-agent.service</code></pre>
     <a href="https://github.com/ffind-dev/pve-ups/blob/main/CHANGELOG.md" target="_blank" rel="noopener">GitHub
     repository</a>.</p>
 
+    <h2 id="v4-8-0">4.8.0 <span class="muted">2026</span></h2>
+    <ul>
+      <li><b>New overview</b>: one column per UPS, one line per target, and a plug wherever a target is fed.
+      During an outage it adds what happens when, and why. See <a href="#logik">When a target shuts
+      down</a>.</li>
+      <li><b>Settings as pages</b> instead of one long form: every UPS, target and notification channel has
+      its own entry in the list on the left, with the hints at the field they belong to.</li>
+      <li><b>This manual, rebuilt</b>: chapters on the left, a search, and an
+      <a href="#events">event reference</a> that says what each code means and what to do.</li>
+      <li><b>Mistakes are caught before saving</b>: values outside their limits and incomplete e-mail
+      channels are marked at the field. The shutdown logic itself is unchanged.</li>
+    </ul>
+
     <h2 id="v4-7-0">4.7.0 <span class="muted">2026</span></h2>
     <ul>
       <li><b>Any machine over SSH as a shutdown target</b> (Beta): the most requested feature, solved once
@@ -4814,7 +4827,7 @@ systemctl start pve-usv-agent.service</code></pre>
   </div>
 
   <footer class="foot">
-    <span>PVE-UPS 4.7.0</span><span>© 2026 Florian Finder</span>
+    <span>PVE-UPS 4.8.0</span><span>© 2026 Florian Finder</span>
     <a href="https://github.com/ffind-dev/pve-ups" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-git"></use></svg>GitHub</a>
     <a href="https://github.com/ffind-dev/pve-ups/releases" target="_blank" rel="noopener">Releases</a>
     <a href="https://github.com/ffind-dev/pve-ups/issues" target="_blank" rel="noopener">Report an issue</a>

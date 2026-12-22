@@ -446,7 +446,7 @@
   <a class="skip" href="#content">Zum Inhalt</a>
   <header class="top">
     <a class="logo" href="#was" aria-label="PVE-UPS Handbuch"><svg aria-hidden="true" viewBox="0 0 196 44"><use href="#logo"></use></svg></a>
-    <span>Handbuch</span><span class="ver">4.7.0</span>
+    <span>Handbuch</span><span class="ver">4.8.0</span>
     <div class="tools">
       <a class="homelink" id="homeLink" href="/" aria-label="Zur Oberfläche" hidden><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg><span>Zur Oberfläche</span></a>
       <button class="themebtn" type="button" id="themeBtn"><svg class="icon" aria-hidden="true"><use id="themeUse" href="#i-auto"></use></svg></button>
@@ -4692,6 +4692,19 @@ systemctl start pve-usv-agent.service</code></pre>
     technische Changelog steht im
     <a href="https://github.com/ffind-dev/pve-ups/blob/main/CHANGELOG.md" target="_blank" rel="noopener">GitHub-Repository</a>.</p>
 
+    <h2 id="v4-8-0">4.8.0 <span class="muted">2026</span></h2>
+    <ul>
+      <li><b>Neue Übersicht</b>: eine Spalte je USV, eine Zeile je Ziel und ein Stecker, wo eine USV ein Ziel
+      versorgt. Bei einem Ausfall steht darunter, was wann und warum passiert. Siehe
+      <a href="#logik">Wann ein Ziel herunterfährt</a>.</li>
+      <li><b>Einstellungen als Seiten</b> statt eines langen Formulars: Jede USV, jedes Ziel und jeder
+      Benachrichtigungskanal hat links einen eigenen Eintrag, und Hinweise stehen direkt am Feld.</li>
+      <li><b>Dieses Handbuch, neu aufgebaut</b>: Kapitel links, eine Suche und eine
+      <a href="#events">Ereignisliste</a>, die zu jedem Code sagt, was er bedeutet und was zu tun ist.</li>
+      <li><b>Fehler fallen vor dem Speichern auf</b>: Werte außerhalb der Grenzen und unvollständige
+      E-Mail-Kanäle werden am Feld markiert. Die Shutdown-Logik selbst ist unverändert.</li>
+    </ul>
+
     <h2 id="v4-7-0">4.7.0 <span class="muted">2026</span></h2>
     <ul>
       <li><b>Jede Maschine per SSH als Shutdown-Ziel</b> (Beta): das meistgewünschte Feature, einmal gelöst
@@ -4933,7 +4946,7 @@ systemctl start pve-usv-agent.service</code></pre>
   </div>
 
   <footer class="foot">
-    <span>PVE-UPS 4.7.0</span><span>© 2026 Florian Finder</span>
+    <span>PVE-UPS 4.8.0</span><span>© 2026 Florian Finder</span>
     <a href="https://github.com/ffind-dev/pve-ups" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-git"></use></svg>GitHub</a>
     <a href="https://github.com/ffind-dev/pve-ups/releases" target="_blank" rel="noopener">Releases</a>
     <a href="https://github.com/ffind-dev/pve-ups/issues" target="_blank" rel="noopener">Fehler melden</a>

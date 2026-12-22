@@ -506,7 +506,7 @@ I18N.en = {
   "hint.w_format.custom": "Set content and content type yourself. Placeholders are only replaced, nothing is calculated.",
   "hint.min_severity": "Anything below this only appears in the event log.",
   "hint.config_hints": "Hints about a set-up that works as configured. Faults are sent without this tick too.",
-  "hint.test_message": "Uses the values entered here, even unsaved. “Send from” does not apply.",
+  "hint.test_message": "The test message uses the values entered here, even unsaved. “Send from” does not apply.",
   "hint.w_content_type": "If it contains “json”, the values are escaped to match.",
   "hint.w_template": "Only the placeholders are replaced, everything else is sent as it is.",
   "hint.w_auth_name": "For example “Authorization” for a protected ntfy topic. Empty means no header.",

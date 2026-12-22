@@ -507,7 +507,7 @@ I18N.de = {
   "hint.w_format.custom": "Inhalt und Content-Type selbst festlegen. Platzhalter werden nur ersetzt, nichts wird berechnet.",
   "hint.min_severity": "Was darunter liegt, steht nur im Ereignisprotokoll.",
   "hint.config_hints": "Hinweise zu einem Aufbau, der wie eingestellt funktioniert. Störungen kommen auch ohne diesen Haken.",
-  "hint.test_message": "Nutzt die Werte von hier, auch ungespeichert. „Senden ab“ gilt dabei nicht.",
+  "hint.test_message": "Die Testnachricht nutzt die Werte von hier, auch ungespeicherte. „Senden ab“ gilt dabei nicht.",
   "hint.w_content_type": "Enthält er „json“, werden die Werte passend maskiert.",
   "hint.w_template": "Nur die Platzhalter werden ersetzt, alles andere geht unverändert raus.",
   "hint.w_auth_name": "Zum Beispiel „Authorization“ für ein geschütztes ntfy-Topic. Leer heißt: kein Header.",
