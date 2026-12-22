@@ -447,3 +447,17 @@ def test_the_state_of_a_target_stays_in_view_with_many_ups(n, fits, open_ui, app
     }""")
     assert seen["fits"] is fits
     assert seen["start"] and seen["end"]
+
+
+@pytest.mark.parametrize("n, wide", [(6, False), (9, True)])
+def test_a_large_screen_is_used_when_there_are_many_ups(n, wide, open_ui, appliance):
+    first = base()["ups"][0]
+    start(appliance, ups=[{**first, "id": f"ups{i}", "name": f"USV {i}"} for i in range(1, n + 1)])
+    ui = open_ui(viewport={"width": 1920, "height": 900})
+    width = "() => document.querySelector('main').clientWidth"
+    fits = "() => { const s = document.querySelector('#dashboard .supply'); return s.scrollWidth <= s.parentElement.clientWidth; }"
+    ui.show("dashboard")
+    assert (ui.page.evaluate(width) > 1800) is wide
+    assert ui.page.evaluate(fits)
+    ui.show("settings")  # forms and text keep their readable width
+    assert ui.page.evaluate(width) < 1300

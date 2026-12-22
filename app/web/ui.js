@@ -312,7 +312,7 @@ class Supply {
     const { ups, targets } = this.m;
     const root = this.root;
     if (pop && root.contains(pop.anchor)) closePop();
-    root.className = "supply" + (ups.length > 3 ? " many" : "");
+    root.className = "supply" + (ups.length > 3 ? " many" : "") + (ups.length > 6 ? " wide" : "");
     root.style.setProperty("--n", Math.max(1, ups.length));
     root.replaceChildren();
     this.upsEl = {};
