@@ -32,15 +32,17 @@ function t(key, params) {
   return v;
 }
 
-// Translate the static DOM: data-i18n (textContent), data-i18n-title (title attr),
-// data-i18n-placeholder, data-i18n-html (innerHTML — only for trusted dictionary
-// strings containing markup). Also wires manual deep links (data-manual="anchor")
+// Translate the static DOM: data-i18n (textContent), data-i18n-placeholder,
+// data-i18n-label (aria-label, for controls that only show an icon), data-i18n-tip (the
+// tooltip of ui.js) and data-i18n-html (innerHTML — only for trusted dictionary strings
+// containing markup). Also wires manual deep links (data-manual="anchor")
 // to the language-specific manual file and sets <html lang>.
 function applyTranslations(root) {
   const r = root || document;
   r.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
   r.querySelectorAll("[data-i18n-html]").forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
-  r.querySelectorAll("[data-i18n-title]").forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+  r.querySelectorAll("[data-i18n-label]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nLabel)); });
+  r.querySelectorAll("[data-i18n-tip]").forEach((el) => { el.dataset.tip = t(el.dataset.i18nTip); });
   r.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   const manual = t("manual.file");
   r.querySelectorAll("[data-manual]").forEach((el) => {

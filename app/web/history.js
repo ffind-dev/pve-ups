@@ -1,3 +1,4 @@
+"use strict";
 // History tab (#37): runtime, load, charge and power of every UPS over time, as inline SVG.
 // Vanilla JS without a chart library, like the rest of the UI (offline, no build step).
 // Loaded after app.js and uses its helpers: $, t, esc, api, show.
@@ -32,6 +33,13 @@ function histLoadPrefs() {
 }
 function histSavePrefs() {
   try { localStorage.setItem(HIST_PREF_KEY, JSON.stringify(hist.prefs)); } catch (_) { /* private mode */ }
+}
+
+// From the details window of a UPS: its own history.
+function chooseHistoryUps(id) {
+  hist.prefs.ups = id;
+  histSavePrefs();
+  histRender();
 }
 
 // --- lifecycle (called from app.js) ------------------------------------------------
@@ -145,6 +153,8 @@ function segmentAt(segments, ts) {
   return null;
 }
 
+const HIST_ICONS = { runtime: "i-clock", load: "i-load", charge: "i-batt", power: "i-bolt", voltage: "i-pulse" };
+
 const KIND_LABEL = {
   mains: "hist.stMains", battery: "hist.stBattery", triggered: "hist.stTriggered",
   unreachable: "hist.stUnreachable", bypass: "hist.stBypass", other: "hist.stOther",
@@ -162,16 +172,15 @@ function histSelection(d) {
 function segButton(label, active, onclick, opts = {}) {
   const b = document.createElement("button");
   b.type = "button";
-  b.className = "hseg-btn" + (active ? " active" : "");
+  b.className = active ? "active" : "";
   b.setAttribute("aria-pressed", active ? "true" : "false");
-  if (opts.disabled) b.disabled = true;
-  if (opts.title) b.title = opts.title;
   if (opts.color) {
     const k = document.createElement("span");
     k.className = "key";
     k.style.borderColor = opts.color;
     b.appendChild(k);
   }
+  if (opts.icon) b.insertAdjacentHTML("beforeend", svgIcon(opts.icon, "sm"));
   b.appendChild(document.createTextNode(label));
   b.onclick = onclick;
   return b;
@@ -182,10 +191,11 @@ function renderHistToolbar(d, sel) {
   range.replaceChildren();
   const span = d.retention_days * 86400;
   for (const r of HIST_RANGES) {
-    const tooLong = r !== "all" && HIST_RANGE_S[r] > span + 3600;
+    // Longer than anything kept: left out rather than offered and refused.
+    if (r !== "all" && HIST_RANGE_S[r] > span + 3600 && hist.prefs.range !== r) continue;
     range.appendChild(segButton(t("hist.range." + r), !hist.zoom && hist.prefs.range === r, () => {
       hist.prefs.range = r; hist.zoom = null; histSavePrefs(); histFetch();
-    }, { disabled: tooLong, title: tooLong ? t("hist.rangeTooLong", { days: d.retention_days }) : "" }));
+    }));
   }
   $("h_zoomreset").hidden = !hist.zoom;
 
@@ -212,11 +222,11 @@ function renderHistToolbar(d, sel) {
     // One measure at a time across all UPS devices: lines with different units in one
     // chart would only invite comparing them.
     const seg = document.createElement("div");
-    seg.className = "hseg";
+    seg.className = "seg";
     for (const m of metrics) {
       seg.appendChild(segButton(t("hist.m." + m), hist.prefs.metric === m, () => {
         hist.prefs.metric = m; histSavePrefs(); histRender();
-      }));
+      }, { icon: HIST_ICONS[m] }));
     }
     box.appendChild(seg);
   } else {
@@ -227,7 +237,7 @@ function renderHistToolbar(d, sel) {
       cb.checked = !!hist.prefs[m];
       cb.onchange = () => { hist.prefs[m] = cb.checked; histSavePrefs(); histRender(); };
       lbl.appendChild(cb);
-      lbl.appendChild(document.createTextNode(" " + t("hist.m." + m)));
+      lbl.insertAdjacentHTML("beforeend", `${svgIcon(HIST_ICONS[m])}<span>${esc(t("hist.m." + m))}</span>`);
       box.appendChild(lbl);
     }
   }
@@ -732,40 +742,32 @@ function renderOutages(d) {
   const tbody = document.querySelector("#h_outages tbody");
   tbody.replaceChildren();
   const list = d.outages || [];
-  // An empty period says so in a line of its own: inside a seven-column table the
-  // sentence would be cut off by the horizontal scroll on a phone.
+  // An empty period says so in a line of its own: inside the table the sentence
+  // would be cut off by the horizontal scroll on a phone.
   $("h_outages").closest(".table-wrap").hidden = !list.length;
   $("h_noout").hidden = !!list.length;
   if (!list.length) return;
   const pct = (v) => (v == null ? "–" : v + " %");
   const replayCells = [];
+  const heads = ["colStart", "colUps", "colDuration", "colRuntime", "colCharge", "colLoad", "colShutdown"];
   for (const e of list) {
     const tr = document.createElement("tr");
+    tr.className = "link";
     const cells = [
-      fmtTime(e.start, true),
-      e.name,
-      fmtDur(e.duration_s) + (e.ongoing ? " · " + t("hist.ongoing") : ""),
-      e.min_runtime == null ? "–" : e.min_runtime + " min",
-      pct(e.min_charge),
-      pct(e.max_load) + (e.max_power == null ? "" : " · " + e.max_power + " W"),
-      e.triggered ? t("hist.yes") : t("hist.no"),
+      esc(fmtTime(e.start, true)),
+      `<b>${esc(e.name)}</b>`,
+      esc(fmtDur(e.duration_s) + (e.ongoing ? " · " + t("hist.ongoing") : "")),
+      esc(e.min_runtime == null ? "–" : e.min_runtime + " min"),
+      esc(pct(e.min_charge)),
+      esc(pct(e.max_load) + (e.max_power == null ? "" : " · " + e.max_power + " W")),
+      e.triggered ? toneHtml("crit", "i-power", t("hist.yes")) : esc(t("hist.no")),
     ];
-    cells.forEach((c, i) => {
-      const td = document.createElement("td");
-      if (i === 6 && e.triggered) {
-        const chip = document.createElement("span");
-        chip.className = "chip crit";
-        chip.textContent = c;
-        td.appendChild(chip);
-      } else td.textContent = c;
-      tr.appendChild(td);
-    });
+    tr.innerHTML = cells.map((c, i) => `<td data-l="${esc(t("hist." + heads[i]))}">${c}</td>`).join("");
     const rc = document.createElement("td");
-    rc.textContent = "–";
-    rc.title = t("hist.replayNone");
+    rc.dataset.l = t("hist.colReplay");
+    rc.innerHTML = `<span class="muted">${esc(t("hist.replayNone"))}</span>`;
     tr.appendChild(rc);
     replayCells.push({ e, td: rc });
-    tr.title = t("hist.zoomTo");
     tr.onclick = () => {
       // Some room either side, so the switch to battery and back is visible in context.
       const margin = Math.max(300, (e.end - e.start) * 0.25);
@@ -781,7 +783,7 @@ function renderOutages(d) {
 // --- outage replay (#59) ------------------------------------------------------------------
 // The recorded outages are matched to the table rows by time and UPS: a row is one UPS's
 // stretch on battery, a recording is the whole outage it belongs to. Outages from before
-// 4.5.0 have no recording; their cell keeps the dash and says why.
+// 4.5.0 have no recording; their cell says so.
 async function histAttachReplays(cells) {
   if (!cells.length) return;
   const from = Math.min(...cells.map((c) => c.e.start)) - 3600;
@@ -796,12 +798,10 @@ async function histAttachReplays(cells) {
     if (!rec) continue;
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "btn-ghost btn-sm";
-    b.innerHTML = `${svgIcon("i-play")} ${esc(t("hist.replay"))}`;
-    b.title = t("hist.replayTitle");
+    b.className = "btn quiet";
+    b.innerHTML = `${svgIcon("i-play")}<span>${esc(t("hist.replay"))}</span>`;
     b.onclick = (ev) => { ev.stopPropagation(); histOpenReplay(rec); };
     td.replaceChildren(b);
-    td.title = "";
   }
 }
 
@@ -822,10 +822,10 @@ async function histOpenReplay(rec) {
   };
   if (histReplayPlayer) histReplayPlayer.destroy();
   const r = data.replay || {};
-  histReplayPlayer = mountOutagePlayer($("h_replay_out"), data, {
-    replay: true, start: r.started,
-    note: t("hist.replayNote", { version: r.version || "?" })
-      + (r.dry_run ? " " + t("hist.replayDry") : ""),
+  histReplayPlayer = mountOutagePlayer($("h_replay_out"), $("h_replay_ctl"), data, {
+    start: r.started,
+    notes: (r.dry_run ? noteHtml("info", esc(t("hist.replayDry"))) : "")
+      + `<p class="under">${esc(t("hist.replayNote", { version: r.version || "?" }))}</p>`,
   });
   box.scrollIntoView({ behavior: "smooth", block: "start" });
 }

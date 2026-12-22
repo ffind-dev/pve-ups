@@ -3,6 +3,7 @@
 
 # Binary-ish data files: leave untouched
 *.db binary
+*.woff2 binary
 
 # --- Deploy artifact (`git archive`, see scripts/make-dist.sh) ---------------
 # `git archive` only takes tracked files anyway (.git/.venv/__pycache__ etc. drop

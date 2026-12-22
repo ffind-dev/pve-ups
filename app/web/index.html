@@ -7,559 +7,416 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PVE-UPS</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/style.css" />
 </head>
-<body>
-  <!-- Inline icon sprite (offline, no external assets) -->
+<body class="signed-out">
+  <!-- Icons and logo as one sprite: offline, no external assets. One icon, one meaning. -->
   <svg width="0" height="0" hidden aria-hidden="true">
-    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></symbol>
-    <symbol id="i-settings" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="18" r="2"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 4 20 12 7 20 7 4"/></symbol>
-    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></symbol>
-    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
-    <symbol id="i-skip" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></symbol>
-    <symbol id="i-power" viewBox="0 0 24 24"><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/><line x1="12" y1="2" x2="12" y2="12"/></symbol>
-    <symbol id="i-bolt" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
-    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
-    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>
-    <symbol id="i-reset" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L1 10"/></symbol>
-    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
-    <symbol id="i-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
-    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></symbol>
-    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></symbol>
-    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
-    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
-    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.2" y1="4.2" x2="5.6" y2="5.6"/><line x1="18.4" y1="18.4" x2="19.8" y2="19.8"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.2" y1="19.8" x2="5.6" y2="18.4"/><line x1="18.4" y1="5.6" x2="19.8" y2="4.2"/></symbol>
-    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></symbol>
-    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></symbol>
-    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 8.5 8 11 4.6-2.5 8-6 8-11V5l-8-3z"/></symbol>
-    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
-    <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/><line x1="6" y1="11" x2="6" y2="13"/><line x1="10" y1="11" x2="10" y2="13"/><line x1="14" y1="11" x2="14" y2="13"/></symbol>
-    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><line x1="7" y1="7.5" x2="7.01" y2="7.5"/><line x1="7" y1="16.5" x2="7.01" y2="16.5"/></symbol>
-    <symbol id="i-chart" viewBox="0 0 24 24"><polyline points="3 3 3 21 21 21"/><polyline points="6 15 10 10 14 13 20 6"/></symbol>
-    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></symbol>
+    <symbol id="i-hist" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="m7 15 4-5 3 3 5-7"/></symbol>
+    <symbol id="i-sim" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M10 8.5v7l5.5-3.5z"/></symbol>
+    <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 5.5V11c0 4.5 3 8 7 10 4-2 7-5.5 7-10V5.5z"/><path d="m9 11.5 2.2 2.2L15.2 9.5"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 20h15L14 9V3M7.5 15h9"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 1 1 3.7 2.4c-.8.4-1.2.9-1.2 1.8"/><path d="M12 16.8v.1"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h5v16h-5"/><path d="M4 12h10"/><path d="m10 8 4 4-4 4"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M17.7 6.8a8 8 0 1 1-11.4 0"/><path d="M12 3v9"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 20h18.4L12 4z"/><path d="M12 10v5M12 17.4v.1"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z"/><path d="M12 7.5v6M12 16.6v.1"/></symbol>
+    <symbol id="i-nolink" viewBox="0 0 24 24"><path d="M4 9a12 12 0 0 1 5-2.6M20 9a12 12 0 0 0-7-3M7.5 13a7 7 0 0 1 3-1.6M16.5 13a7 7 0 0 0-1.5-1M12 18v.1M4 3l16 18"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.4v.1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-load" viewBox="0 0 24 24"><path d="M4 17a8.5 8.5 0 1 1 16 0"/><path d="m12 14 4-5"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><path d="M4 4h16v7H4zM4 13h16v7H4zM7.5 7.5v.1M7.5 16.5v.1M11 7.5h6M11 16.5h6"/></symbol>
+    <symbol id="i-backup" viewBox="0 0 24 24"><path d="M3.5 4h17v5h-17zM5 9v11h14V9M10 13h4"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><path d="M3.5 4.5h17v15h-17zM7 9l3 3-3 3M12.5 15h4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><path d="M3.5 6h17v12h-17zM4 7l8 6 8-6"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11h-9l-4 4v-4H4z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 8H7a4 4 0 0 0 0 8h2M15 8h2a4 4 0 0 1 0 8h-2M9 12h6"/></symbol>
+    <symbol id="i-cluster" viewBox="0 0 24 24"><path d="M9 3.5h6v5H9zM3.5 15.5h6v5h-6zM14.5 15.5h6v5h-6zM12 8.5V12M6.5 15.5V12h11v3.5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6v.1M4 12v.1M4 18v.1"/></symbol>
+    <symbol id="i-batt" viewBox="0 0 24 24"><path d="M3 8h15v8H3zM21 10.5v3M6 11v2M9 11v2M12 11v2"/></symbol>
+    <symbol id="i-battlow" viewBox="0 0 24 24"><path d="M3 8h15v8H3zM21 10.5v3M6 11v2"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 11 16-7-6 16-3-6z"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4zM8 4v5h7V4M8 20v-6h8v6"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4 20 1-4L16 5l3 3L8 19z"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M5 10a7.5 7.5 0 0 1 13-3l2 2M19 14a7.5 7.5 0 0 1-13 3l-2-2M20 4.5V9h-4.5M4 19.5V15h4.5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 16V5M7 9l5-5 5 5M5 20h14"/></symbol>
+    <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 8h12v12H8zM16 8V4H4v12h4"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 5v14l9-7zM18 5v14"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12c2.5-4.3 5.7-6.5 9.5-6.5s7 2.2 9.5 6.5c-2.5 4.3-5.7 6.5-9.5 6.5S5 16.3 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-git" viewBox="0 0 24 24"><path d="M9 19c-4.5 1.5-4.5-2.5-6-3M15 21.5v-3.7a3.2 3.2 0 0 0-.9-2.5c3-.3 6.1-1.5 6.1-6.6a5.1 5.1 0 0 0-1.4-3.5 4.8 4.8 0 0 0-.1-3.5s-1.1-.3-3.7 1.4a12.7 12.7 0 0 0-6.6 0C5.8 1.4 4.7 1.7 4.7 1.7a4.8 4.8 0 0 0-.1 3.5 5.1 5.1 0 0 0-1.4 3.5c0 5.1 3.1 6.3 6.1 6.6a3.2 3.2 0 0 0-.9 2.5v3.7"/></symbol>
+    <symbol id="logo" viewBox="0 0 196 44"><g transform="translate(-6 -12)"><rect x="8" y="16" width="34" height="8" rx="4" style="fill:var(--logo-1)"/><rect x="8" y="30" width="26" height="8" rx="4" style="fill:var(--logo-2)"/><rect x="8" y="44" width="18" height="8" rx="4" style="fill:var(--logo-3)"/><path d="M52 14 40 32h7l-4 18 14-22h-8z" style="fill:var(--logo-dot)"/></g><g transform="translate(62 34)"><path d="M2.24 0V-23.8H12.04Q14.28 -23.8 16 -22.9Q17.71 -22 18.68 -20.37Q19.65 -18.73 19.65 -16.49V-16.01Q19.65 -13.8 18.65 -12.16Q17.65 -10.51 15.93 -9.61Q14.21 -8.7 12.04 -8.7H6.73V0ZM6.73 -12.78H11.59Q13.19 -12.78 14.18 -13.67Q15.16 -14.55 15.16 -16.08V-16.42Q15.16 -17.95 14.18 -18.84Q13.19 -19.72 11.59 -19.72H6.73ZM27.5 0 21.45 -23.8H26.07L31.1 -2.89H31.58L36.61 -23.8H41.24L35.18 0ZM44.39 0V-23.8H59.69V-19.72H48.88V-14.04H58.74V-9.96H48.88V-4.08H59.9V0Z" style="fill:var(--logo-ink)"/><path d="M65.02 -6.49Q63.63 -6.49 62.7 -7.4Q61.76 -8.3 61.76 -9.72Q61.76 -11.15 62.7 -12.05Q63.63 -12.95 65.02 -12.95Q66.38 -12.95 67.3 -12.05Q68.22 -11.15 68.22 -9.72Q68.22 -8.3 67.3 -7.4Q66.38 -6.49 65.02 -6.49Z" style="fill:var(--logo-dot)"/><path d="M80.42 0.48Q77.5 0.48 75.41 -0.6Q73.31 -1.67 72.21 -3.66Q71.1 -5.64 71.1 -8.36V-23.8H75.59V-8.23Q75.59 -6.05 76.83 -4.79Q78.07 -3.54 80.42 -3.54Q82.77 -3.54 84.01 -4.79Q85.25 -6.05 85.25 -8.23V-23.8H89.74V-8.36Q89.74 -5.64 88.63 -3.66Q87.53 -1.67 85.44 -0.6Q83.34 0.48 80.42 0.48ZM94.39 0V-23.8H104.18Q106.42 -23.8 108.14 -22.9Q109.86 -22 110.83 -20.37Q111.8 -18.73 111.8 -16.49V-16.01Q111.8 -13.8 110.79 -12.16Q109.79 -10.51 108.07 -9.61Q106.36 -8.7 104.18 -8.7H98.88V0ZM98.88 -12.78H103.74Q105.34 -12.78 106.32 -13.67Q107.31 -14.55 107.31 -16.08V-16.42Q107.31 -17.95 106.32 -18.84Q105.34 -19.72 103.74 -19.72H98.88ZM123.49 0.48Q120.73 0.48 118.62 -0.51Q116.52 -1.5 115.33 -3.33Q114.14 -5.17 114.14 -7.75V-8.7H118.56V-7.75Q118.56 -5.61 119.88 -4.54Q121.21 -3.47 123.49 -3.47Q125.8 -3.47 126.94 -4.39Q128.08 -5.3 128.08 -6.73Q128.08 -7.72 127.52 -8.33Q126.95 -8.94 125.88 -9.33Q124.81 -9.72 123.28 -10.06L122.5 -10.23Q120.05 -10.78 118.3 -11.61Q116.55 -12.44 115.62 -13.8Q114.68 -15.16 114.68 -17.34Q114.68 -19.52 115.72 -21.06Q116.75 -22.61 118.64 -23.44Q120.53 -24.28 123.08 -24.28Q125.63 -24.28 127.62 -23.41Q129.61 -22.54 130.75 -20.83Q131.88 -19.11 131.88 -16.52V-15.5H127.46V-16.52Q127.46 -17.88 126.94 -18.72Q126.41 -19.55 125.42 -19.94Q124.44 -20.33 123.08 -20.33Q121.04 -20.33 120.07 -19.57Q119.1 -18.8 119.1 -17.48Q119.1 -16.59 119.56 -15.98Q120.02 -15.37 120.94 -14.96Q121.85 -14.55 123.28 -14.25L124.06 -14.08Q126.61 -13.53 128.5 -12.68Q130.39 -11.83 131.44 -10.44Q132.5 -9.04 132.5 -6.87Q132.5 -4.69 131.39 -3.04Q130.29 -1.39 128.26 -0.46Q126.24 0.48 123.49 0.48Z" style="fill:var(--logo-ink)"/></g></symbol>
   </svg>
 
-  <header class="topbar">
-    <span class="brand">
-      <svg class="mark icon-lg"><use href="#i-shield"></use></svg>
-      PVE-UPS <span class="ver" id="version"></span>
-    </span>
-
-    <nav class="nav-seg" id="mainNav" hidden>
-      <button data-view="dashboard" class="tab active"><svg class="icon"><use href="#i-dashboard"></use></svg> <span data-i18n="nav.dashboard">Dashboard</span></button>
+  <header class="topbar" id="topbar" hidden>
+    <button type="button" class="logo" id="homeBtn" data-i18n-label="nav.overview" aria-label="Overview"><svg aria-hidden="true" viewBox="0 0 196 44"><use href="#logo"></use></svg></button>
+    <nav id="mainNav" data-i18n-label="nav.menu" aria-label="Menu">
+      <button type="button" data-view="dashboard" class="tab active"><svg class="icon"><use href="#i-home"></use></svg><span data-i18n="nav.overview">Overview</span></button>
       <!-- Only shown while the history is switched on (Settings -> System). -->
-      <button data-view="history" class="tab" id="historyTab" hidden><svg class="icon"><use href="#i-chart"></use></svg> <span data-i18n="nav.history">History</span></button>
-      <button data-view="simulation" class="tab"><svg class="icon"><use href="#i-play"></use></svg> <span data-i18n="nav.simulation">Simulation</span></button>
-      <button data-view="settings" class="tab"><svg class="icon"><use href="#i-settings"></use></svg> <span data-i18n="nav.settings">Settings</span></button>
+      <button type="button" data-view="history" class="tab" id="historyTab" hidden><svg class="icon"><use href="#i-hist"></use></svg><span data-i18n="nav.history">History</span></button>
+      <button type="button" data-view="simulation" class="tab"><svg class="icon"><use href="#i-sim"></use></svg><span data-i18n="nav.simulation">Simulation</span></button>
+      <button type="button" data-view="settings" class="tab"><svg class="icon"><use href="#i-set"></use></svg><span data-i18n="nav.settings">Settings</span></button>
     </nav>
-
-    <span class="spacer"></span>
-
-    <span class="statuschip" id="navStatus" hidden><span class="dot"></span><span id="navStatusText">–</span></span>
-    <button id="themeBtn" class="btn-icon btn-ghost" title="Theme: automatic" aria-label="Toggle theme">
-      <svg class="icon"><use id="themeUse" href="#i-monitor"></use></svg>
-    </button>
-    <a href="/manual.html" data-manual="" target="_blank" rel="noopener" class="btn btn-icon btn-ghost" title="User manual" data-i18n-title="nav.manualTitle" aria-label="Help / user manual">
-      <svg class="icon"><use href="#i-help"></use></svg>
-    </a>
-    <button id="logoutBtn" class="btn-ghost btn-sm" hidden><svg class="icon"><use href="#i-logout"></use></svg> <span data-i18n="nav.logout">Log out</span></button>
+    <div class="tools">
+      <!-- An outage has to be visible from every page, not only from the overview. -->
+      <span id="navStatus" class="armed" hidden><svg class="icon"><use id="navStatusUse" href="#i-bolt"></use></svg><span id="navStatusText"></span></span>
+      <span id="navMode" class="armed" tabindex="0" hidden><svg class="icon"><use id="navModeUse" href="#i-shield"></use></svg><span id="navModeText"></span></span>
+      <button type="button" id="themeBtn" class="btn quiet only"><svg class="icon"><use id="themeUse" href="#i-auto"></use></svg></button>
+      <a href="/manual.html" data-manual="" target="_blank" rel="noopener" class="btn quiet only" data-i18n-label="nav.manual" aria-label="Manual"><svg class="icon"><use href="#i-help"></use></svg></a>
+      <button type="button" id="logoutBtn" class="btn quiet only" data-i18n-label="nav.logout" aria-label="Log out"><svg class="icon"><use href="#i-out"></use></svg></button>
+    </div>
   </header>
 
   <main>
     <!-- Shown when /api/status reports a version other than the one this page loaded
          with (i.e. the service restarted into an update while the tab stayed open). -->
-    <div id="reloadNote" class="banner info" hidden></div>
+    <div id="reloadNote" class="banner t-info" role="status" hidden></div>
 
-    <!-- LOGIN
+    <!-- SIGN IN
          A real <form> with a username field, even though the appliance has no user
          accounts: password managers key their autofill on the username/password PAIR, and
          a lone password input left Bitwarden's inline dropdown empty while its manual
          "fill" still worked. The username is fixed, off-screen (.visually-hidden, NOT
          display:none — managers skip hidden fields) and never sent anywhere; it exists so
          the browser and the manager can recognise this as a login form. -->
-    <section id="login" class="card center" hidden>
-      <span class="brand"><svg class="mark icon-lg"><use href="#i-shield"></use></svg> PVE-UPS</span>
-      <h2 data-i18n="login.title">Sign in</h2>
-      <p class="muted" data-i18n="login.hint">Enter the UI password.</p>
-      <form id="loginForm">
-        <input type="text" id="loginUser" name="username" class="visually-hidden"
-               value="pve-ups" autocomplete="username" tabindex="-1" aria-hidden="true" />
-        <input type="password" id="loginPw" name="password" autocomplete="current-password"
-               placeholder="Password" data-i18n-placeholder="login.pwPlaceholder" />
-        <button type="submit" id="loginBtn" class="btn-primary" data-i18n="login.submit">Sign in</button>
-      </form>
-      <p class="error" id="loginErr"></p>
+    <section id="login" class="signin" hidden>
+      <h1 class="visually-hidden" data-i18n="login.title">Sign in</h1>
+      <div id="loginBanner" class="banner" role="status" hidden></div>
+      <div class="card">
+        <div class="cap"><svg role="img" aria-label="PVE-UPS" viewBox="0 0 196 44"><use href="#logo"></use></svg></div>
+        <form id="loginForm">
+          <input type="text" id="loginUser" name="username" class="visually-hidden"
+                 value="pve-ups" autocomplete="username" tabindex="-1" aria-hidden="true" />
+          <div>
+            <label for="loginPw" data-i18n="login.password">Password</label>
+            <div class="pwfield"><input type="password" id="loginPw" name="password" autocomplete="current-password" />
+              <button type="button" class="btn quiet only pw-eye"><svg class="icon"><use href="#i-eye"></use></svg></button></div>
+            <p class="fmsg t-crit" id="loginErr" role="alert" hidden></p>
+          </div>
+          <button type="submit" id="loginBtn" class="btn primary"><svg class="icon"><use href="#i-key"></use></svg><span data-i18n="login.submit">Sign in</span></button>
+        </form>
+      </div>
     </section>
 
     <!-- FIRST RUN: set password -->
-    <section id="firstrun" class="card center" hidden>
-      <span class="brand"><svg class="mark icon-lg"><use href="#i-shield"></use></svg> PVE-UPS</span>
-      <h2 data-i18n="firstrun.title">Initial setup</h2>
-      <p class="muted" data-i18n="firstrun.hint">Set a password for the web interface.</p>
-      <form id="firstrunForm">
-        <input type="text" id="firstUser" name="username" class="visually-hidden"
-               value="pve-ups" autocomplete="username" tabindex="-1" aria-hidden="true" />
-        <input type="password" id="newPw" name="new-password" autocomplete="new-password"
-               placeholder="New password (min. 6 characters)" data-i18n-placeholder="firstrun.pwPlaceholder" />
-        <button type="submit" id="setPwBtn" class="btn-primary" data-i18n="firstrun.submit">Set password &amp; start</button>
-      </form>
-      <p class="error" id="firstErr"></p>
+    <section id="firstrun" class="signin" hidden>
+      <div class="card">
+        <div class="cap"><svg role="img" aria-label="PVE-UPS" viewBox="0 0 196 44"><use href="#logo"></use></svg></div>
+        <form id="firstrunForm">
+          <div><h1 data-i18n="firstrun.heading">Set password</h1><p class="muted" id="newPwHint" data-i18n="firstrun.help">For this web interface. At least 6 characters.</p></div>
+          <input type="text" id="firstUser" name="username" class="visually-hidden"
+                 value="pve-ups" autocomplete="username" tabindex="-1" aria-hidden="true" />
+          <div>
+            <label for="newPw" data-i18n="firstrun.password">New password</label>
+            <div class="pwfield"><input type="password" id="newPw" name="new-password" autocomplete="new-password" aria-describedby="newPwHint" />
+              <button type="button" class="btn quiet only pw-eye"><svg class="icon"><use href="#i-eye"></use></svg></button></div>
+          </div>
+          <div>
+            <label for="newPw2" data-i18n="firstrun.repeat">Repeat password</label>
+            <div class="pwfield"><input type="password" id="newPw2" name="new-password-repeat" autocomplete="new-password" />
+              <button type="button" class="btn quiet only pw-eye"><svg class="icon"><use href="#i-eye"></use></svg></button></div>
+            <p class="fmsg t-crit" id="firstErr" role="alert" hidden></p>
+          </div>
+          <button type="submit" id="setPwBtn" class="btn primary"><svg class="icon"><use href="#i-key"></use></svg><span data-i18n="firstrun.start">Set and start</span></button>
+        </form>
+      </div>
     </section>
 
-    <!-- DASHBOARD -->
+    <!-- OVERVIEW, drawn by overview.js -->
     <section id="dashboard" hidden>
-      <div id="banner" class="banner" hidden></div>
+      <h1 class="visually-hidden" data-i18n="nav.overview">Overview</h1>
+      <div id="banner" class="banner" role="alert" hidden></div>
+      <div id="banner2" class="banner" role="status" hidden></div>
 
-      <!-- Per-UPS status cards (one per configured UPS) -->
-      <div id="d_ups_grid" class="ups-grid"></div>
-
-      <!-- Topology: which UPS feeds which host -->
-      <div class="card" id="d_topo_card" hidden>
-        <div class="card-h"><h3><svg class="icon"><use href="#i-bolt"></use></svg> <span data-i18n="topo.title">Power feed (UPS → host)</span></h3>
-          <a class="doclink" href="/manual.html#logik" data-manual="logik" target="_blank" rel="noopener" title="Read in the manual: How it works &amp; logic" data-i18n-title="topo.doc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <svg id="topoDiagramDash" class="topo" width="100%"></svg>
-        <p class="topo-legend">
-          <span class="lg-star">★</span> <span data-i18n="topo.legendStar">this host (appliance, shuts down last)</span>
-          <span class="lg-sep">·</span>
-          <span class="lg-line ok"></span> <span data-i18n="topo.mains">mains</span>
-          <span class="lg-line warn"></span> <span data-i18n="topo.battery">on battery</span>
-          <span class="lg-line crit"></span> <span data-i18n="topo.trig">shutdown triggered</span>
-          <span class="lg-line muted"></span> <span data-i18n="topo.unreach">unreachable</span>
-        </p>
+      <div class="panel">
+        <header><h2><svg class="icon"><use href="#i-plug"></use></svg><span data-i18n="sec.supply_chain">Power supply</span></h2>
+          <a class="btn quiet only push" href="/manual.html#logik" data-manual="logik" target="_blank" rel="noopener" data-i18n-label="msg.more_in_manual" aria-label="More in the manual"><svg class="icon"><use href="#i-help"></use></svg></a></header>
+        <div class="scroll-x"><div id="ovSupply" class="supply"></div></div>
+        <div id="ovEmpty" hidden></div>
       </div>
 
-      <div class="grid">
-        <div class="card">
-          <div class="card-h"><h3><svg class="icon"><use href="#i-power"></use></svg> <span data-i18n="dash.appliance">Appliance</span></h3>
-            <a class="doclink" href="/manual.html#logik" data-manual="logik" target="_blank" rel="noopener" title="Read in the manual: How it works &amp; logic" data-i18n-title="topo.doc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-          <div class="stat"><span data-i18n="dash.state">State</span><b id="d_state">–</b></div>
-          <div class="stat"><span data-i18n="dash.mode">Mode</span><b id="d_mode">–</b></div>
-          <!-- Only rendered while a notification target is actually failing (see app.js):
-               a permanent "Notifications: ok" row would be one more thing to read past. -->
-          <div class="stat" id="d_notifRow" hidden><span data-i18n="dash.notif">Notifications</span><b id="d_notif">–</b></div>
-          <div class="stat"><span data-i18n="dash.trig">Shutdown triggered</span><b id="d_trig">–</b></div>
-          <div class="stat"><span data-i18n="dash.reason">Reason</span><b id="d_reason">–</b></div>
-          <div class="stat"><span data-i18n="dash.countdown">Countdown</span><b id="d_countdown">–</b></div>
-          <div class="stat"><span data-i18n="dash.uptime">Uptime</span><b id="d_uptime">–</b></div>
-        </div>
-        <div class="card">
-          <div class="card-h"><h3><svg class="icon"><use href="#i-server"></use></svg> <span data-i18n="dash.hosts">Hosts</span></h3></div>
-          <div class="table-wrap"><table class="mini"><thead><tr>
-            <th data-i18n="dash.thHost">Host</th><th data-i18n="dash.thFeeds">Fed by</th><th data-i18n="dash.thStatus">Status</th><th data-i18n="dash.thError">Error</th>
-          </tr></thead><tbody id="d_hosts"></tbody></table></div>
-        </div>
+      <div class="panel" id="ovSeqPanel" hidden>
+        <header><h2><svg class="icon"><use href="#i-clock"></use></svg><span data-i18n="sec.course">Sequence</span></h2></header>
+        <ol class="seq" id="ovSeq"></ol>
+        <div class="seq-stay" id="ovStay" hidden></div>
+        <p class="under inset" id="ovSeqNote" hidden></p>
       </div>
 
-      <div class="card">
-        <div class="card-h">
-          <h3 data-i18n="dash.events">Events</h3>
-          <span class="actions">
-            <input id="evFilter" type="search" class="ev-filter" autocomplete="off"
-              placeholder="Filter: code, UPS, host …" data-i18n-placeholder="events.filter"
-              title="Shows only events whose code, text or UPS/host/cluster matches. A code prefix such as 32 finds every site-failover event." data-i18n-title="events.filterTitle">
-            <button id="clearLogBtn" class="btn-ghost btn-sm"
-              title="Irreversibly deletes all entries in the event log." data-i18n-title="dash.clearLogTitle">
-              <svg class="icon"><use href="#i-trash"></use></svg> <span data-i18n="dash.clearLog">Clear log</span></button>
-          </span>
-        </div>
-        <div class="table-wrap scroll">
-          <table class="events"><thead><tr><th data-i18n="dash.thTime">Time</th><th data-i18n="dash.thSeverity">Severity</th><th data-i18n="dash.thCode">Code</th><th data-i18n="dash.thEvent">Event</th><th data-i18n="dash.thDetail">Detail</th></tr></thead>
-            <tbody id="d_events"></tbody></table>
-        </div>
+      <div class="panel">
+        <header><h2><svg class="icon"><use href="#i-list"></use></svg><span data-i18n="sec.events">Events</span></h2>
+          <div class="row push">
+            <input id="evFilter" type="search" autocomplete="off" data-i18n-placeholder="events.filter_label" placeholder="Code, UPS or target" data-i18n-label="events.filter_label" aria-label="Code, UPS or target" />
+            <button type="button" id="clearLogBtn" class="btn quiet"><svg class="icon"><use href="#i-trash"></use></svg><span data-i18n="btn.clear_log">Clear</span></button>
+          </div></header>
+        <div class="events-scroll"><table class="table cards">
+          <thead><tr><th data-i18n="col.time">Time</th><th data-i18n="col.severity">Severity</th><th data-i18n="col.code">Code</th><th data-i18n="col.event">Event</th><th data-i18n="col.detail">Detail</th></tr></thead>
+          <tbody id="d_events"></tbody></table></div>
       </div>
 
-      <div class="card">
-        <div class="card-h">
-          <h3 data-i18n="dash.actions">Actions</h3>
-          <span class="actions muted" id="actionMsg"></span>
-        </div>
-        <div class="row" style="margin:0">
-          <button id="testShutdownBtn" class="btn-warn"
-            title="Only logs the shutdown order of the hosts. Nothing is shut down." data-i18n-title="dash.testShutdownTitle">
-            <svg class="icon"><use href="#i-power"></use></svg> <span data-i18n="dash.testShutdown">Test shutdown (dry-run)</span></button>
-          <button id="resetBtn" class="btn-ghost"
-            title="Clears the internal trigger/alarm state after a test or alarm." data-i18n-title="dash.resetTitle">
-            <svg class="icon"><use href="#i-reset"></use></svg> <span data-i18n="dash.reset">Reset state</span></button>
-          <button id="selftestBtn" class="btn-ghost"
-            title="Runs the credential and cluster checks now instead of waiting for the next scheduled slot." data-i18n-title="dash.selftestTitle">
-            <svg class="icon"><use href="#i-shield"></use></svg> <span data-i18n="dash.selftest">Run self-test now</span></button>
-          <button id="restoreClusterBtn" class="btn-warn" hidden
-            title="Arms the HA manager again and clears the Ceph maintenance flags." data-i18n-title="dash.restoreClusterTitle">
-            <svg class="icon"><use href="#i-shield"></use></svg> <span data-i18n="dash.restoreCluster">Restore cluster</span></button>
-        </div>
-        <p class="help" id="clusterStateHelp" hidden></p>
-        <p class="help" data-i18n-html="dash.actionsHelp">
-          <b>Test shutdown:</b> simulates the shutdown order without effect.
-          <b>Reset state:</b> clears a test/alarm latch.
-        </p>
+      <div class="panel">
+        <header><h2><svg class="icon"><use href="#i-pulse"></use></svg><span data-i18n="sec.appliance">Appliance</span></h2>
+          <div class="row push">
+            <button type="button" id="restoreClusterBtn" class="btn primary" hidden data-i18n-tip="tip.restore_cluster"><svg class="icon"><use href="#i-cluster"></use></svg><span data-i18n="btn.restore_cluster">Restore cluster</span></button>
+            <button type="button" id="selftestBtn" class="btn" data-i18n-tip="tip.selftest"><svg class="icon"><use href="#i-check"></use></svg><span data-i18n="btn.selftest">Run self-test</span></button>
+            <button type="button" id="testShutdownBtn" class="btn" data-i18n-tip="tip.test_shutdown"><svg class="icon"><use href="#i-power"></use></svg><span data-i18n="btn.test_shutdown">Test shutdown</span></button>
+            <button type="button" id="resetBtn" class="btn" data-i18n-tip="tip.reset"><svg class="icon"><use href="#i-sync"></use></svg><span data-i18n="btn.reset">Reset state</span></button>
+          </div></header>
+        <p class="result" id="actionMsg" role="status" hidden></p>
+        <div class="facts" id="ovFacts"></div>
       </div>
     </section>
 
     <!-- HISTORY (#37): drawn by history.js. Filters in one row above the chart; the
          chart itself, its legend and the outage table below all follow them. -->
     <section id="history" hidden>
-      <div class="card">
-        <div class="card-h"><h3><svg class="icon"><use href="#i-chart"></use></svg> <span data-i18n="hist.title">History</span></h3>
-          <a class="doclink" href="/manual.html#history" data-manual="history" target="_blank" rel="noopener" title="Read in the manual: History" data-i18n-title="hist.doc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <div class="hist-bar">
-          <div class="hseg" id="h_range" role="group" aria-label="Time range"></div>
-          <div class="hseg" id="h_ups" role="group" aria-label="UPS"></div>
-          <span class="spacer"></span>
-          <button class="btn-ghost btn-sm" id="h_zoomreset" hidden data-i18n="hist.zoomReset">Reset period</button>
-          <button class="btn-ghost btn-sm" id="h_csv"><svg class="icon"><use href="#i-download"></use></svg> <span data-i18n="hist.csv">CSV</span></button>
+      <h1 class="visually-hidden" data-i18n="hist.title">History</h1>
+      <div class="hist-bar">
+        <div class="seg" id="h_range" role="group"></div>
+        <div class="seg" id="h_ups" role="group"></div>
+        <button type="button" class="btn quiet" id="h_zoomreset" hidden data-i18n="hist.zoomReset">Reset period</button>
+        <div class="row push">
+          <button type="button" class="btn" id="h_csv"><svg class="icon"><use href="#i-dl"></use></svg><span data-i18n="hist.csv">CSV</span></button>
+          <a class="btn quiet only" href="/manual.html#history" data-manual="history" target="_blank" rel="noopener" data-i18n-label="msg.more_in_manual" aria-label="More in the manual"><svg class="icon"><use href="#i-help"></use></svg></a>
         </div>
-        <div class="hist-bar">
-          <!-- Free period: always shows the period on screen, whether it came from a
-               preset, a zoom or this input. Native pickers: offline and localised by the
-               browser. -->
-          <div class="hist-span" title="Pick the start and end of the period to show." data-i18n-title="hist.spanTitle">
-            <label><span data-i18n="hist.from">From</span> <input type="datetime-local" id="h_from" step="60" /></label>
-            <label><span data-i18n="hist.to">To</span> <input type="datetime-local" id="h_to" step="60" /></label>
-            <button type="button" class="btn-ghost btn-sm" id="h_apply" data-i18n="hist.apply">Show</button>
-          </div>
-          <div class="hist-toggles" id="h_series"></div>
-          <span class="spacer"></span>
-          <label class="hist-toggles" title="Also mark informational events such as self-tests." data-i18n-title="hist.infoTitle"><span><input type="checkbox" id="h_info" /> <span data-i18n="hist.info">Info events</span></span></label>
+      </div>
+      <div class="hist-bar">
+        <div class="hist-toggles" id="h_series"></div>
+        <div class="hist-toggles"><label><input type="checkbox" id="h_info" /><svg class="icon"><use href="#i-info"></use></svg><span data-i18n="hist.info">Info events</span></label></div>
+        <!-- Free period: always shows the period on screen, whether it came from a preset,
+             a zoom or this input. Native pickers: offline and localised by the browser. -->
+        <div class="hist-span push">
+          <label><span class="muted" data-i18n="hist.from">From</span> <input type="datetime-local" id="h_from" step="60" /></label>
+          <label><span class="muted" data-i18n="hist.to">To</span> <input type="datetime-local" id="h_to" step="60" /></label>
+          <button type="button" class="btn" id="h_apply" data-i18n="hist.apply">Show</button>
         </div>
+      </div>
+      <div class="panel"><div class="body">
         <div class="hist-chart" id="h_chartwrap">
-          <svg id="h_svg" class="hist" width="100%" role="img" aria-label="History chart"></svg>
+          <svg id="h_svg" class="hist" width="100%" role="img"></svg>
           <div class="hist-tip" id="h_tip" hidden></div>
         </div>
         <div class="hist-legend" id="h_legend"></div>
-        <p class="help" id="h_note"></p>
-      </div>
-      <div class="card">
-        <div class="card-h"><h3 data-i18n="hist.outages">Outages in this period</h3></div>
-        <div class="table-wrap scroll">
-          <table class="mini" id="h_outages">
+        <p class="under" id="h_note"></p>
+      </div></div>
+      <div class="panel">
+        <header><h2><svg class="icon"><use href="#i-bolt"></use></svg><span data-i18n="hist.outages">Outages in this period</span></h2></header>
+        <div class="scroll-x table-wrap">
+          <table class="table cards" id="h_outages">
             <thead><tr>
-              <th data-i18n="hist.colStart">Start</th>
-              <th data-i18n="hist.colUps">UPS</th>
-              <th data-i18n="hist.colDuration">Duration</th>
-              <th data-i18n="hist.colRuntime">Lowest runtime</th>
-              <th data-i18n="hist.colCharge">Lowest charge</th>
-              <th data-i18n="hist.colLoad">Highest load</th>
-              <th data-i18n="hist.colShutdown">Shutdown</th>
-              <th data-i18n="hist.colReplay">Replay</th>
+              <th data-i18n="hist.colStart">Start</th><th data-i18n="hist.colUps">UPS</th><th data-i18n="hist.colDuration">Duration</th>
+              <th data-i18n="hist.colRuntime">Lowest runtime</th><th data-i18n="hist.colCharge">Lowest charge</th><th data-i18n="hist.colLoad">Highest load</th>
+              <th data-i18n="hist.colShutdown">Shutdown</th><th data-i18n="hist.colReplay">Replay</th>
             </tr></thead>
             <tbody></tbody>
           </table>
         </div>
-        <p class="empty" id="h_noout" hidden data-i18n="hist.noOutages">No outage in this period.</p>
-        <p class="help" data-i18n="hist.outagesHelp">A row is one stretch on battery. Click it to zoom the chart to that outage.</p>
-        <!-- Outage replay (#59): the recorded decisions, played back with the simulation's player. -->
-        <div id="h_replay" class="h-replay" hidden>
-          <div class="card-h"><h3 id="h_replay_title"></h3>
-            <span class="actions">
-              <a id="h_replay_export" class="btn btn-ghost btn-sm" download data-i18n="hist.replayExport">Export recording (JSON)</a>
-              <button id="h_replay_close" class="btn-ghost btn-sm" data-i18n="hist.replayClose">Close</button>
-            </span></div>
-          <div id="h_replay_out"></div>
-        </div>
+        <p class="empty-box" id="h_noout" hidden data-i18n="hist.noOutages">No outage in this period.</p>
+      </div>
+      <!-- Outage replay (#59): the recorded decisions, played back with the simulation's player. -->
+      <div id="h_replay" class="stack" hidden>
+        <div class="panel"><header><h2><svg class="icon"><use href="#i-play"></use></svg><span id="h_replay_title"></span></h2>
+          <div class="row push">
+            <a id="h_replay_export" class="btn quiet" download><svg class="icon"><use href="#i-dl"></use></svg><span data-i18n="hist.replayExport">Export recording (JSON)</span></a>
+            <button type="button" id="h_replay_close" class="btn quiet" data-i18n="hist.replayClose">Close</button>
+          </div></header>
+          <div id="h_replay_ctl" class="body row"></div></div>
+        <div id="h_replay_out" class="stack"></div>
       </div>
     </section>
 
     <!-- SIMULATION (#58): pick what loses power, watch the decisions play out. Drawn by
-         simulate.js; the same player shows recorded outages in the History tab (#59). -->
+         simulate.js; the same views show recorded outages in the History tab (#59). -->
     <section id="simulation" hidden>
-      <div class="card" id="d_sim_card">
-        <div class="card-h"><h3><svg class="icon"><use href="#i-play"></use></svg> <span data-i18n="sim.title">Simulate an outage</span></h3>
-          <a class="doclink" href="/manual.html#simulation" data-manual="simulation" target="_blank" rel="noopener" title="Read in the manual: Simulating an outage" data-i18n-title="sim.doc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <p class="help" data-i18n="sim.help">The real shutdown logic, run in a sandbox: start the clock, switch the UPS devices whenever you like, and watch what the appliance would do. Nothing is sent to any host and nothing is logged.</p>
-        <div id="simScenario" class="sim-form"></div>
-        <div class="sim-actions">
-          <button id="simRunBtn" class="btn-warn"><svg class="icon"><use href="#i-play"></use></svg> <span data-i18n="sim.start">Start simulation</span></button>
-          <div id="simLive" class="sim-live" hidden>
+      <h1 class="visually-hidden" data-i18n="nav.simulation">Simulation</h1>
+      <div class="banner t-info"><span class="bicon"><svg class="icon lg"><use href="#i-sim"></use></svg></span><div class="btext"><b data-i18n="nav.simulation">Simulation</b><span class="bmsg" data-i18n="sim.banner">The real shutdown logic in a sandbox. Nothing is sent to a target and nothing is logged.</span>
+        <a class="btn quiet" href="/manual.html#simulation" data-manual="simulation" target="_blank" rel="noopener" data-i18n="msg.more_in_manual">More in the manual</a></div></div>
+      <div class="panel" id="d_sim_card"><div class="body stack">
+        <div class="row">
+          <button type="button" id="simRunBtn" class="btn primary"><svg class="icon"><use href="#i-play"></use></svg><span data-i18n="sim.start">Start simulation</span></button>
+          <div id="simLive" class="row" hidden>
             <span id="simClock" class="sim-clock">T+0:00</span>
-            <button id="simPauseBtn" class="btn-ghost btn-sm"></button>
-            <div id="simRate" class="hseg" role="group">
-              <button type="button" class="hseg-btn" data-speed="10">10×</button>
-              <button type="button" class="hseg-btn" data-speed="60">60×</button>
-              <button type="button" class="hseg-btn" data-speed="300">300×</button>
+            <button type="button" id="simPauseBtn" class="btn"></button>
+            <div id="simRate" class="seg" role="group" data-i18n-label="sim.speed" aria-label="Speed">
+              <button type="button" data-speed="10">10×</button><button type="button" data-speed="60">60×</button><button type="button" data-speed="300">300×</button>
             </div>
-            <button id="simNextBtn" class="btn-ghost btn-sm"><svg class="icon"><use href="#i-skip"></use></svg> <span data-i18n="sim.next">Next event</span></button>
-            <button id="simPlus1" class="btn-ghost btn-sm">+1 min</button>
-            <button id="simPlus5" class="btn-ghost btn-sm">+5 min</button>
-            <button id="simResetBtn" class="btn-ghost btn-sm"><svg class="icon"><use href="#i-reset"></use></svg> <span data-i18n="sim.restart">Start over</span></button>
-            <button id="simEndBtn" class="btn-ghost btn-sm"><svg class="icon"><use href="#i-stop"></use></svg> <span data-i18n="sim.end">End simulation</span></button>
+            <button type="button" id="simNextBtn" class="btn"><svg class="icon"><use href="#i-next"></use></svg><span data-i18n="sim.next">Next event</span></button>
+            <button type="button" id="simPlus1" class="btn">+1 min</button>
+            <button type="button" id="simPlus5" class="btn">+5 min</button>
+            <button type="button" id="simResetBtn" class="btn" data-i18n="sim.restart">Start over</button>
+            <button type="button" id="simEndBtn" class="btn" data-i18n="sim.end">End simulation</button>
           </div>
+          <span id="simStatus" class="muted" role="status"></span>
         </div>
-        <div class="sim-actions sim-actions-presets">
-          <span class="sim-presets-label muted" data-i18n="sim.presets">Presets:</span>
-          <div id="simPresets" class="sim-presets"></div>
-          <span id="simStatus" class="muted"></span>
+        <div class="row sim-top">
+          <div id="simScenario" class="sim-form"></div>
+          <div class="row push"><span class="muted" data-i18n="sim.presets">Presets:</span><div id="simPresets" class="row"></div></div>
         </div>
-        <div class="sim-player">
-          <div id="simWarnings" class="sim-warnings"></div>
-          <svg id="simTopo" class="topo sim" width="100%"></svg>
-          <div id="simChips" class="sim-chips"></div>
-          <div class="sim-log-head"><h4 data-i18n="sim.log">What the appliance would write</h4>
-            <button id="simBackLive" class="btn-ghost btn-sm" hidden data-i18n="sim.backLive">Back to now</button></div>
-          <ol id="simSteps" class="sim-steps"></ol>
-          <h4 data-i18n="sim.why.title">Why each host</h4>
-          <div class="table-wrap"><table class="sim-why">
-            <thead><tr><th data-i18n="sim.why.host">Host</th><th data-i18n="sim.why.feeds">Fed by</th>
-              <th data-i18n="sim.why.result">Result</th><th data-i18n="sim.why.reason">Reason</th></tr></thead>
-            <tbody id="simWhy"></tbody></table></div>
-          <p class="help" data-i18n="sim.note">Runs armed, as a real outage would (dry-run is ignored here). A UPS on battery drains linearly from the runtime it reports now and reports “battery low” with two minutes left; back on mains it recovers. Cluster facts come from the last self-test. The lines above are the events the appliance would write — the same codes as in the event log.</p>
-        </div>
-      </div>
+      </div></div>
+      <div id="simWarnings" class="stack"></div>
+      <div id="simOut" class="stack"></div>
+      <p class="under" data-i18n="sim.note">Runs armed like a real outage, dry-run is ignored here. A UPS on battery drains evenly from the runtime it reports now and says “battery low” with two minutes left. Cluster facts come from the last self-test.</p>
     </section>
 
-    <!-- SETTINGS / WIZARD -->
+    <!-- SETTINGS: list on the left, one entry on the right. Every entry stays in the
+         document and is only shown or hidden, so the form is always complete when it is
+         read for saving (buildConfig). -->
     <section id="settings" hidden>
-      <div class="card">
-        <div class="card-h"><h3 data-i18n="wiz.mode">Operating mode</h3></div>
-        <label class="switch"
-          title="Main safety switch: when on, the engine only logs and shuts nothing down." data-i18n-title="wiz.dryRunTitle">
-          <input type="checkbox" id="s_dry_run" />
-          <span data-i18n="wiz.dryRun">Dry-run (logs only, shuts nothing down)</span></label>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><h3><span class="section-num">1</span> <svg class="icon"><use href="#i-battery"></use></svg> <span data-i18n="wiz.ups">UPS devices</span></h3>
-          <a class="doclink" href="/manual.html#snmp" data-manual="snmp" target="_blank" rel="noopener" title="Read in the manual: UPS sources" data-i18n-title="wiz.upsDoc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <p class="help" data-i18n="wiz.upsHelp">Monitor one or more UPS devices — via SNMP (UPS with its own
-          network card) or via a NUT server, which is how USB and serial UPS devices are read. For servers
-          with redundant power supplies use one UPS per feed — the mapping is done in step 2.
-          Optional per-UPS thresholds override the global values from step 3.</p>
-        <div id="upsList"></div>
-        <div class="row" style="margin-top:12px;align-items:center">
-          <button id="addUpsBtn" class="btn-ghost btn-sm" style="flex:0 0 auto" data-i18n="wiz.addUps">+ UPS</button>
+      <div class="settings">
+        <nav id="setNav" class="sidelist" data-i18n-label="nav.settings" aria-label="Settings"></nav>
+        <div id="setMain">
+<div class="entry" data-page="ups" hidden>
+<div class="entry-head"><h1><svg class="icon lg"><use href="#i-batt"></use></svg><span data-i18n="nav.ups">UPS devices</span></h1><a class="btn quiet only push" href="/manual.html#snmp" data-manual="snmp" target="_blank" rel="noopener" data-i18n-label="msg.more_in_manual" aria-label="More in the manual"><svg class="icon"><use href="#i-help"></use></svg></a></div>
+<div class="panel lines"><div id="upsOverview"></div></div>
+<div class="row"><button type="button" id="addUpsBtn" class="btn"><svg class="icon"><use href="#i-plus"></use></svg><span data-i18n="btn.add_ups">Add UPS</span></button></div>
+</div>
+<div id="upsList"></div>
+<div class="entry" data-page="target" hidden>
+<div class="entry-head"><h1><svg class="icon lg"><use href="#i-server"></use></svg><span data-i18n="nav.targets">Targets</span></h1><a class="btn quiet only push" href="/manual.html#token" data-manual="token" target="_blank" rel="noopener" data-i18n-label="msg.more_in_manual" aria-label="More in the manual"><svg class="icon"><use href="#i-help"></use></svg></a></div>
+<div class="panel lines"><div class="scroll-x"><div id="topoDiagram" class="supply"></div></div><div id="topoEmpty" class="empty-box" hidden></div></div>
+<div class="row"><button type="button" id="addHostBtn" class="btn"><svg class="icon"><use href="#i-plus"></use></svg><span data-i18n="btn.add_target">Add target</span></button></div>
+<section class="sect"><h2><svg class="icon"><use href="#i-clock"></use></svg><span data-i18n="sec.sequence">Shutdown sequence</span></h2>
+  <div id="shutdownSeq"></div>
+</section>
+</div>
+<div id="hostRows"></div>
+<!-- Suggestions for the site field of the targets: the sites already in use. -->
+<datalist id="siteList"></datalist>
+<div class="entry" data-page="triggers" hidden>
+<div class="entry-head"><h1><svg class="icon lg"><use href="#i-power"></use></svg><span data-i18n="nav.triggers">Triggers</span></h1><a class="btn quiet only push" href="/manual.html#ausloeser" data-manual="ausloeser" target="_blank" rel="noopener" data-i18n-label="msg.more_in_manual" aria-label="More in the manual"><svg class="icon"><use href="#i-help"></use></svg></a></div>
+<section class="sect"><h2><svg class="icon"><use href="#i-shield"></use></svg><span data-i18n="sec.mode">Operating mode</span></h2>
+  <div class="field"><span></span><div><label class="check"><input id="s_dry_run" aria-describedby="s_dry_run_h" type="checkbox" /><span data-i18n="lbl.s_dry_run">Dry-run, log only</span></label><p class="fmsg t-hot" id="warn_dry_run" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.s_dry_run">Dry-run is on: in a power outage nothing is shut down. Switch it off once the configuration has been tested.</span></p></div><div class="hint" id="s_dry_run_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.s_dry_run">When on, PVE-UPS shuts nothing down and only logs what it would do.</span></span></div></div>
+</section>
+<section class="sect"><h2><svg class="icon"><use href="#i-power"></use></svg><span data-i18n="sec.conditions">Shut down as soon as one applies</span></h2>
+  <div class="field"><label class="lbl" for="th_on_battery_seconds"><svg class="icon"><use href="#i-bolt"></use></svg><span data-i18n="lbl.th_on_battery_seconds">On battery longer than</span></label><div><div class="unit"><input id="th_on_battery_seconds" aria-describedby="th_on_battery_seconds_h" type="number" class="num" /><span class="muted" data-i18n="unit.s">s</span></div></div><div class="hint" id="th_on_battery_seconds_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_on_battery_seconds">Counts from the change to battery. Empty switches the condition off.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_runtime_below_minutes"><svg class="icon"><use href="#i-clock"></use></svg><span data-i18n="lbl.th_runtime_below_minutes">Runtime below</span></label><div><div class="unit"><input id="th_runtime_below_minutes" aria-describedby="th_runtime_below_minutes_h" type="number" class="num" /><span class="muted" data-i18n="unit.min">min</span></div></div><div class="hint" id="th_runtime_below_minutes_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_runtime_below_minutes">As estimated by the UPS. Triggers at once. Empty switches the condition off.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_charge_below_percent"><svg class="icon"><use href="#i-batt"></use></svg><span data-i18n="lbl.th_charge_below_percent">Charge below</span></label><div><div class="unit"><input id="th_charge_below_percent" aria-describedby="th_charge_below_percent_h" type="number" class="num" /><span class="muted" data-i18n="unit.percent">%</span></div></div><div class="hint" id="th_charge_below_percent_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_charge_below_percent">Triggers at once, but only on battery. Empty switches the condition off.</span></span></div></div>
+  <div class="field"><span></span><div><label class="check"><input id="th_on_battery_low" aria-describedby="th_on_battery_low_h" type="checkbox" /><svg class="icon"><use href="#i-battlow"></use></svg><span data-i18n="lbl.th_on_battery_low">The UPS reports “battery low”</span></label></div><div class="hint" id="th_on_battery_low_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_on_battery_low">Triggers at once, whatever the values above say.</span></span></div></div>
+  <p class="note t-hot" id="warn_no_condition" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.no_condition">No condition is set: in a power outage nothing is shut down.</span></p>
+</section>
+<section class="sect"><h2><svg class="icon"><use href="#i-nolink"></use></svg><span data-i18n="sec.commloss">Connection to the UPS lost</span></h2>
+  <div class="field"><span></span><div><label class="check"><input id="th_keep_shutdown_on_comm_loss" aria-describedby="th_keep_shutdown_on_comm_loss_h" type="checkbox" /><span data-i18n="lbl.th_keep_shutdown_on_comm_loss">Continue a running countdown</span></label><p class="fmsg t-hot" id="warn_keep_off" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.keep_off">Off: if the connection breaks during a power outage, the countdown stops and the shutdown may never come.</span></p><p class="fmsg t-hot" id="warn_keep_timer" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.keep_needs_timer">Without a value in “On battery longer than” there is no countdown that could continue.</span></p></div><div class="hint" id="th_keep_shutdown_on_comm_loss_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_keep_shutdown_on_comm_loss">Only applies if the UPS was already on battery when the connection broke.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_comm_loss_shutdown_after_min"><span data-i18n="lbl.th_comm_loss_shutdown_after_min">Shut down without a power outage after</span></label><div><div class="unit"><input id="th_comm_loss_shutdown_after_min" aria-describedby="th_comm_loss_shutdown_after_min_h" type="number" class="num" data-i18n-placeholder="common.never" placeholder="never" /><span class="muted" data-i18n="unit.min">min</span></div><p class="fmsg t-hot" id="warn_comm_loss" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.comm_loss">If the UPS stays silent this long, its targets shut down, even if there is no power outage.</span></p></div><div class="hint" id="th_comm_loss_shutdown_after_min_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_comm_loss_shutdown_after_min">Empty is safer: usually only the network is down, not the power.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_unreachable_alarm_after_polls"><span data-i18n="lbl.th_unreachable_alarm_after_polls">Report as unreachable after</span></label><div><div class="unit"><input id="th_unreachable_alarm_after_polls" aria-describedby="th_unreachable_alarm_after_polls_h" type="number" class="num" /><span class="muted" data-i18n="unit.polls">polls</span></div></div><div class="hint" id="th_unreachable_alarm_after_polls_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_unreachable_alarm_after_polls">{polls} failed polls are about {total} s on mains. A shorter dropout is only logged.</span></span></div></div>
+</section>
+<section class="sect"><h2><svg class="icon"><use href="#i-clock"></use></svg><span data-i18n="sec.polling">Polling and time limits</span></h2>
+  <div class="field"><label class="lbl" for="th_poll_interval_normal_s"><span data-i18n="lbl.th_poll_interval_normal_s">Poll on mains every</span></label><div><div class="unit"><input id="th_poll_interval_normal_s" aria-describedby="th_poll_interval_normal_s_h" type="number" class="num" /><span class="muted" data-i18n="unit.s">s</span></div></div><div class="hint" id="th_poll_interval_normal_s_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_poll_interval_normal_s">Shorter means an outage is noticed sooner.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_poll_interval_battery_s"><span data-i18n="lbl.th_poll_interval_battery_s">Poll on battery every</span></label><div><div class="unit"><input id="th_poll_interval_battery_s" aria-describedby="th_poll_interval_battery_s_h" type="number" class="num" /><span class="muted" data-i18n="unit.s">s</span></div></div><div class="hint" id="th_poll_interval_battery_s_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_poll_interval_battery_s">Best shorter than on mains, because the thresholds count now.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_host_shutdown_timeout_s"><span data-i18n="lbl.th_host_shutdown_timeout_s">Wait for a target at most</span></label><div><div class="unit"><input id="th_host_shutdown_timeout_s" aria-describedby="th_host_shutdown_timeout_s_h" type="number" class="num" /><span class="muted" data-i18n="unit.s">s</span></div></div><div class="hint" id="th_host_shutdown_timeout_s_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_host_shutdown_timeout_s">How long a target may take to accept the command. Shutting down itself takes longer.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_rearm_after_mains_min"><span data-i18n="lbl.th_rearm_after_mains_min">Re-arm after mains is back</span></label><div><div class="unit"><input id="th_rearm_after_mains_min" aria-describedby="th_rearm_after_mains_min_h" type="number" class="num" data-i18n-placeholder="common.never" placeholder="never" /><span class="muted" data-i18n="unit.min">min</span></div><p class="fmsg t-hot" id="warn_rearm" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.rearm_empty">Empty means by hand only: after a shutdown, the next outage shuts nothing down until “Reset state” is pressed.</span></p></div><div class="hint" id="th_rearm_after_mains_min_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_rearm_after_mains_min">Every UPS must be back on mains for this long. Then PVE-UPS is ready for the next outage.</span></span></div></div>
+</section>
+<div id="clusterThresholds" hidden>
+<section class="sect"><h2><svg class="icon"><use href="#i-cluster"></use></svg><span data-i18n="sec.clusterprep">Cluster preparation</span><span class="tag" data-i18n="common.beta">Beta</span></h2>
+  <div class="field"><label class="lbl" for="th_cluster_prep_timeout_s"><span data-i18n="lbl.th_cluster_prep_timeout_s">HA and Ceph at most</span></label><div><div class="unit"><input id="th_cluster_prep_timeout_s" aria-describedby="th_cluster_prep_timeout_s_h" type="number" class="num" /><span class="muted" data-i18n="unit.s">s</span></div></div><div class="hint" id="th_cluster_prep_timeout_s_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_cluster_prep_timeout_s">Below about 30 s the disarm can rarely be confirmed: HA answers in rounds of 10 s.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_cluster_guest_shutdown_timeout_s"><span data-i18n="lbl.th_cluster_guest_shutdown_timeout_s">Stop guests at most</span></label><div><div class="unit"><input id="th_cluster_guest_shutdown_timeout_s" aria-describedby="th_cluster_guest_shutdown_timeout_s_h" type="number" class="num" /><span class="muted" data-i18n="unit.s">s</span></div></div><div class="hint" id="th_cluster_guest_shutdown_timeout_s_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_cluster_guest_shutdown_timeout_s">Depends on how many guests there are and how long they take. The battery drains meanwhile.</span></span></div></div>
+  <div class="field"><label class="lbl" for="th_cluster_guest_force_after_s"><span data-i18n="lbl.th_cluster_guest_force_after_s">Force-stop guests after</span></label><div><div class="unit"><input id="th_cluster_guest_force_after_s" aria-describedby="th_cluster_guest_force_after_s_h" type="number" class="num" data-i18n-placeholder="common.never" placeholder="never" /><span class="muted" data-i18n="unit.s">s</span></div></div><div class="hint" id="th_cluster_guest_force_after_s_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_cluster_guest_force_after_s">Empty means never. A guest that hangs then makes the preparation fail.</span></span></div></div>
+  <div class="field"><span></span><div><label class="check"><input id="th_cluster_abort_on_prep_failure" aria-describedby="th_cluster_abort_on_prep_failure_h" type="checkbox" /><span data-i18n="lbl.th_cluster_abort_on_prep_failure">Abort the shutdown if the preparation fails</span></label><p class="fmsg t-hot" id="warn_abort" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.cluster_abort">If the preparation fails, the whole cluster keeps running until the battery is empty and the power is simply gone.</span></p></div><div class="hint" id="th_cluster_abort_on_prep_failure_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.th_cluster_abort_on_prep_failure">Off is safer: the machines then shut down even after a failed preparation.</span></span></div></div>
+  <p class="note t-info" id="th_cluster_total_hint"><svg class="icon"><use href="#i-info"></use></svg><span></span></p>
+</section>
+<!-- Which guest the appliance itself runs in. Only shown with the guest stop on (by
+       itself or through the Ceph option), because that is the only path that stops guests
+       cluster-wide. Picked from a list and never typed: a wrong vmid means this appliance
+       stops ITSELF in the middle of an outage. -->
+<section class="sect" id="applianceBox" hidden><h2><svg class="icon"><use href="#i-home"></use></svg><span data-i18n="sec.self">Location of PVE-UPS</span></h2>
+  <div class="field"><label class="lbl" for="ap_self_pick"><span data-i18n="lbl.ap_self_pick">PVE-UPS runs as guest</span></label><div><select id="ap_self_pick" aria-describedby="ap_self_pick_h" class="long"></select><p class="fmsg t-hot" id="warn_self_unknown" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.self_unknown">Not selected: if PVE-UPS cannot recognise its own guest, no guest is stopped before the shutdown.</span></p><p class="fmsg t-info" id="ap_sitenote" hidden><svg class="icon"><use href="#i-info"></use></svg><span data-i18n="warn.site_forced">With sites, PVE-UPS must run outside the cluster, at a third location. Inside it would fail together with its room.</span></p></div><div class="hint" id="ap_self_pick_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.ap_self_pick">This guest is never stopped, and its node shuts down last.</span></span></div></div>
+  <div class="field wide"><span class="lbl"></span><div><button type="button" id="ap_reload" class="btn"><svg class="icon"><use href="#i-sync"></use></svg><span data-i18n="appl.reload">Load list</span></button>
+<p class="fmsg" id="ap_self_state" role="status" hidden></p></div></div>
+  <p class="note t-hot" id="ap_cephwarn"><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.ceph_storage">PVE-UPS must not be stored on Ceph. When the nodes go down, its disk would hang and the shutdown would stop halfway. Use local storage.</span></p>
+</section>
+</div>
+</div>
+<div class="entry" data-page="notify" hidden>
+<div class="entry-head"><h1><svg class="icon lg"><use href="#i-bell"></use></svg><span data-i18n="notif.title">Notifications</span></h1><a class="btn quiet only push" href="/manual.html#webhook" data-manual="webhook" target="_blank" rel="noopener" data-i18n-label="msg.more_in_manual" aria-label="More in the manual"><svg class="icon"><use href="#i-help"></use></svg></a></div>
+<div class="panel lines"><div id="notifyOverview"></div></div>
+<div class="row"><span data-i18n="btn.add_channel">Add channel</span><button type="button" id="addWebhookBtn" class="btn"><svg class="icon"><use href="#i-chat"></use></svg><span data-i18n="opt.kind_webhook">Webhook</span></button><button type="button" id="addEmailBtn" class="btn"><svg class="icon"><use href="#i-mail"></use></svg><span data-i18n="opt.kind_email">E-mail</span></button></div>
+<p class="under" data-i18n="hint.kind">Fixed once the channel exists. For another type, add a new channel.</p>
+</div>
+<div id="webhookList"></div>
+<!-- E-mail targets (#46): queued and sent in the background, never on the shutdown path. -->
+<div id="emailList"></div>
+<div class="entry" data-page="system" hidden>
+<div class="entry-head"><h1><svg class="icon lg"><use href="#i-set"></use></svg><span data-i18n="nav.system">System</span></h1><a class="btn quiet only push" href="/manual.html#updates" data-manual="updates" target="_blank" rel="noopener" data-i18n-label="msg.more_in_manual" aria-label="More in the manual"><svg class="icon"><use href="#i-help"></use></svg></a></div>
+<section class="sect"><h2><svg class="icon"><use href="#i-clock"></use></svg><span data-i18n="sec.time">Time</span></h2>
+  <div id="sysTimeRow"><div class="field"><label class="lbl" for="ntp_server"><span data-i18n="sys.ntp">NTP server</span></label><div><input id="ntp_server" aria-describedby="ntp_server_h" class="mid" placeholder="pool.ntp.org" /></div><div class="hint" id="ntp_server_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.ntp_server">Empty leaves the setting of the system unchanged.</span></span></div></div><div class="field"><label class="lbl" for="tz_timezone"><span data-i18n="sys.tz">Timezone</span></label><div><select id="tz_timezone" aria-describedby="tz_timezone_h" class="mid"></select></div><div class="hint" id="tz_timezone_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.tz_timezone">Applies to every time shown and to the self-test. The service restarts briefly after a change.</span></span></div></div></div>
+  <p class="note t-info" id="sysDockerNote" hidden><svg class="icon"><use href="#i-info"></use></svg><span data-i18n="msg.docker_time">Time and time zone come from the Docker host. Set the zone with TZ on the container.</span></p>
+</section>
+<section class="sect"><h2><svg class="icon"><use href="#i-shield"></use></svg><span data-i18n="sec.selftest">Self-test of the targets</span></h2>
+  <div class="field"><span></span><div><label class="check"><input id="selftest_enabled" aria-describedby="selftest_enabled_h" type="checkbox" /><span data-i18n="lbl.selftest_enabled">Check automatically</span></label><p class="fmsg t-hot" id="warn_selftest_off" hidden><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.selftest_off">Off: an expired token or a changed password is then only noticed in the power outage.</span></p></div><div class="hint" id="selftest_enabled_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.selftest_enabled">Checks login and privileges without shutting anything down. A failure is reported.</span></span></div></div>
+  <div class="field"><label class="lbl" for="selftest_hour"><span data-i18n="lbl.selftest_hour">Starts at</span></label><div><div class="unit"><input id="selftest_hour" aria-describedby="selftest_hour_h" type="number" class="num" /><span class="muted" data-i18n="unit.oclock">:00</span></div></div><div class="hint" id="selftest_hour_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.selftest_hour">In the time zone above. 9 with “every 6 h” means 9:00, 15:00, 21:00 and 3:00.</span></span></div></div>
+  <div class="field"><label class="lbl" for="selftest_interval_min"><span data-i18n="lbl.selftest_interval_min">Repeat</span></label><div><select id="selftest_interval_min" aria-describedby="selftest_interval_min_h" class="mid"><option value="15" data-i18n="sys.iv15">every 15 min</option><option value="30" data-i18n="sys.iv30">every 30 min</option><option value="60" data-i18n="sys.iv60">hourly</option><option value="120" data-i18n="sys.iv120">every 2 h</option><option value="180" data-i18n="sys.iv180">every 3 h</option><option value="360" data-i18n="sys.iv360">every 6 h</option><option value="720" data-i18n="sys.iv720">every 12 h</option><option value="1440" data-i18n="sys.iv1440">daily (24 h)</option></select></div><div class="hint" id="selftest_interval_min_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.selftest_interval_min">Counted from the start time. Skipped while a UPS is on battery.</span></span></div></div>
+  <div class="field"><span></span><div><label class="check"><input id="selftest_log_ok" aria-describedby="selftest_log_ok_h" type="checkbox" /><span data-i18n="lbl.selftest_log_ok">Log successes too</span></label></div><div class="hint" id="selftest_log_ok_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.selftest_log_ok">Failures and a self-test started by hand are always logged.</span></span></div></div>
+</section>
+<section class="sect"><h2><svg class="icon"><use href="#i-hist"></use></svg><span data-i18n="sec.history">UPS history</span></h2>
+  <div class="field"><span></span><div><label class="check"><input id="hist_enabled" aria-describedby="hist_enabled_h" type="checkbox" /><span data-i18n="lbl.hist_enabled">Record</span></label></div><div class="hint" id="hist_enabled_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.hist_enabled">Runtime, load, charge and power source per UPS, a few MB in 90 days. Off also hides the page “History”.</span></span></div></div>
+  <div class="field"><label class="lbl" for="hist_retention_days"><span data-i18n="lbl.hist_retention_days">Keep</span></label><div><div class="unit"><input id="hist_retention_days" aria-describedby="hist_retention_days_h" type="number" class="num" /><span class="muted" data-i18n="unit.days">days</span></div></div><div class="hint" id="hist_retention_days_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.hist_retention_days">1 to 365 days. Older values are deleted.</span></span></div></div>
+  <div class="field wide"><span class="lbl"><span data-i18n="lbl.hist_size">In use</span></span><div><div class="row"><span id="hist_size" role="status"></span><button type="button" id="hist_clear" class="btn"><svg class="icon"><use href="#i-trash"></use></svg><span data-i18n="btn.hist_clear">Delete</span></button></div></div></div>
+</section>
+<section class="sect"><h2><svg class="icon"><use href="#i-save"></use></svg><span data-i18n="sec.backup">Back up configuration</span></h2>
+  <div class="field wide"><span class="lbl"></span><div><div class="row"><button type="button" id="exportBtn" class="btn"><svg class="icon"><use href="#i-dl"></use></svg><span data-i18n="btn.export">Export</span></button><input type="file" id="importFile" accept="application/json,.json" hidden /><button type="button" id="importBtn" class="btn"><svg class="icon"><use href="#i-up"></use></svg><span data-i18n="btn.import">Import</span></button></div>
+<p class="fmsg" id="backupMsg" role="status" hidden></p>
+<p class="under"><span data-i18n="hint.backup">All settings as a JSON file, for a move for example. The password of this page and the history are not in it.</span> <span data-i18n="hint.import">Importing replaces all settings. The password of this page stays.</span></p></div></div>
+  <p class="note t-hot"><svg class="icon"><use href="#i-alert"></use></svg><span data-i18n="warn.backup">The file contains all credentials in plain text: community, tokens, SSH keys and passwords. Keep it safe.</span></p>
+</section>
+<section class="sect" id="updCard"><h2><svg class="icon"><use href="#i-sync"></use></svg><span data-i18n="sec.update">Update</span></h2>
+  <div class="field wide"><span class="lbl"><span data-i18n="lbl.upd_current">Installed</span></span><div><b id="upd_version" class="lh">–</b></div></div>
+  <!-- Both extensions AND MIME types: Safari maps extensions to UTIs and does not
+       recognise the compound ".tar.gz", which greys the file out in the picker. ".tar" is
+       listed because Safari unpacks the archive on download. -->
+  <input type="file" id="updateFile" hidden accept=".tar.gz,.tgz,.tar,.gz,.zip,application/gzip,application/x-gzip,application/x-tar,application/zip" />
+  <div class="field wide" id="updBtnRow"><span class="lbl"></span><div><button type="button" id="updateBtn" class="btn"><svg class="icon"><use href="#i-up"></use></svg><span data-i18n="btn.upload">Upload update package</span></button>
+<p class="fmsg" id="updateMsg" role="status" hidden></p><p class="fmsg" id="upd_result" hidden></p>
+<p class="under" data-i18n="hint.upd">.tar.gz, .tar or .zip from the GitHub releases page. The service then restarts.</p></div></div>
+  <div class="field wide"><span class="lbl"></span><div><details class="diag" id="updDiagWrap"><summary data-i18n="lbl.diagnosis">Diagnosis</summary><pre id="upd_diag"></pre></details></div></div>
+  <p class="note t-info" id="updDockerNote" hidden><svg class="icon"><use href="#i-info"></use></svg><span data-i18n="msg.docker_update">Update with Docker: pull the new image and recreate the container. Settings and logs stay in the volumes.</span></p>
+</section>
+<section class="sect"><h2><svg class="icon"><use href="#i-lock"></use></svg><span data-i18n="sec.password">Password</span></h2>
+  <form id="pwForm"><input type="text" name="username" class="visually-hidden" value="pve-ups" autocomplete="username" tabindex="-1" aria-hidden="true" />
+  <div class="field"><label class="lbl" for="cur_pw"><span data-i18n="pw.current">Current password</span></label><div><input id="cur_pw" aria-describedby="cur_pw_h" class="mid" type="password" autocomplete="current-password" /></div><div class="hint" id="cur_pw_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.cur_pw">The password used to sign in now.</span></span></div></div>
+  <div class="field"><label class="lbl" for="chg_pw"><span data-i18n="pw.new">New password</span></label><div><input id="chg_pw" aria-describedby="chg_pw_h" class="mid" type="password" autocomplete="new-password" /></div><div class="hint" id="chg_pw_h"><span><svg class="icon sm"><use href="#i-info"></use></svg><span class="hint-t" data-i18n="hint.chg_pw">At least 6 characters.</span></span></div></div>
+  <div class="field wide"><span class="lbl"></span><div><button type="submit" id="changePwBtn" class="btn"><svg class="icon"><use href="#i-lock"></use></svg><span data-i18n="btn.pw_change">Change password</span></button><p class="fmsg" id="pwMsg" role="status" hidden></p></div></div>
+  </form>
+</section>
+</div>
         </div>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><h3><span class="section-num">2</span> <svg class="icon"><use href="#i-server"></use></svg> <span data-i18n="wiz.hosts">Shutdown targets</span></h3>
-          <a class="doclink" href="/manual.html#token" data-manual="token" target="_blank" rel="noopener" title="Read in the manual: Host access (API token or SSH)" data-i18n-title="wiz.hostsDoc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <p class="help" data-i18n-html="wiz.hostsHelp">Pick the type per target: Proxmox VE needs an API token with <code>Sys.PowerMgmt</code>, Proxmox Backup Server one with <code>Sys.PowerManagement</code>, and any other machine is shut down over SSH. The host marked <span class="lg-star">★</span> “This host” (the appliance) is shut down last.</p>
-        <div id="hostRows"></div>
-        <!-- Suggestions for the site field on the host cards: the sites already in use. -->
-        <datalist id="siteList"></datalist>
-        <div class="row" style="margin-top:12px;align-items:center">
-          <button id="addHostBtn" class="btn-ghost btn-sm" style="flex:0 0 auto" data-i18n="wiz.addHost">+ Host</button>
-        </div>
-        <p class="help" id="shutdownSeq"></p>
-        <div class="topo-wrap">
-          <div class="card-h"><h3 style="font-size:14px" data-i18n="topo.diagram">Feed diagram</h3></div>
-          <svg id="topoDiagram" class="topo" width="100%"></svg>
-          <p class="topo-legend">
-            <span class="lg-star">★</span> <span data-i18n="topo.legendStar">this host (appliance, shuts down last)</span>
-          </p>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><h3><span class="section-num">3</span> <span data-i18n="wiz.triggers">Triggers (thresholds)</span></h3>
-          <a class="doclink" href="/manual.html#ausloeser" data-manual="ausloeser" target="_blank" rel="noopener" title="Read in the manual: Triggers &amp; thresholds" data-i18n-title="wiz.triggersDoc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <p class="help" data-i18n="wiz.triggersHelp">One matching condition is enough. Empty field = condition disabled.</p>
-        <div class="row">
-          <label title="Trigger a shutdown after this many seconds on battery. Empty = off." data-i18n-title="th.onBatteryTitle"><span data-i18n="th.onBattery">On battery longer than (s)</span> <input id="th_on_battery_seconds" type="number" /></label>
-          <label title="Trigger a shutdown when the estimated runtime drops to this value or below. Empty = off." data-i18n-title="th.runtimeTitle"><span data-i18n="th.runtime">Runtime below (min)</span> <input id="th_runtime_below_minutes" type="number" /></label>
-          <label title="Trigger a shutdown when the charge drops to this percentage or below. Empty = off." data-i18n-title="th.chargeTitle"><span data-i18n="th.charge">Charge below (%)</span> <input id="th_charge_below_percent" type="number" /></label>
-        </div>
-        <label class="switch"
-          title="Shut down immediately when the UPS reports battery low/depleted." data-i18n-title="th.batteryLowTitle">
-          <input type="checkbox" id="th_on_battery_low" />
-          <span data-i18n="th.batteryLow">Immediately on UPS reporting “battery low/depleted”</span></label>
-        <div class="row">
-          <label title="Polling interval on mains." data-i18n-title="th.pollNormalTitle"><span data-i18n="th.pollNormal">Poll interval mains (s)</span> <input id="th_poll_interval_normal_s" type="number" /></label>
-          <label title="Polling interval while on battery." data-i18n-title="th.pollBatteryTitle"><span data-i18n="th.pollBattery">Poll interval battery (s)</span> <input id="th_poll_interval_battery_s" type="number" /></label>
-          <label title="Maximum time to wait for a target to accept the shutdown command." data-i18n-title="th.hostTimeoutTitle"><span data-i18n="th.hostTimeout">Host shutdown timeout (s)</span> <input id="th_host_shutdown_timeout_s" type="number" /></label>
-        </div>
-        <div class="row">
-          <label title="How many polls in a row must fail before the UPS is reported as unreachable. Short dropouts stay silent." data-i18n-title="th.unreachablePollsTitle"><span data-i18n="th.unreachablePolls">Report unreachable after (polls)</span> <input id="th_unreachable_alarm_after_polls" type="number" min="1" /></label>
-          <label title="How long mains have to be back before the appliance is ready for the next outage. Empty = only the “Reset state” button." data-i18n-title="th.rearmTitle"><span data-i18n="th.rearm">Re-arm after mains back (min)</span> <input id="th_rearm_after_mains_min" type="number" min="0" /></label>
-        </div>
-        <p class="help" id="th_unreachable_hint"></p>
-        <hr/>
-        <div id="clusterThresholds" hidden>
-          <span class="cfg-label" data-i18n="th.clusterGroup">Cluster preparation</span>
-          <span class="chip beta" data-i18n="common.beta">Beta</span>
-          <div class="row">
-            <label title="How long the HA disarm and the Ceph flags may take, per cluster." data-i18n-title="th.clusterTimeoutTitle"><span data-i18n="th.clusterTimeout">HA disarm / Ceph flags timeout (s)</span> <input id="th_cluster_prep_timeout_s" type="number" min="5" /></label>
-            <label title="How long the cluster-wide guest shutdown may take, per cluster. Its own budget, because it scales with the number of guests while the one on the left does not." data-i18n-title="th.clusterGuestTimeoutTitle"><span data-i18n="th.clusterGuestTimeout">Guest shutdown timeout (s)</span> <input id="th_cluster_guest_shutdown_timeout_s" type="number" min="10" /></label>
-            <label title="After how many seconds a guest that ignores the shutdown is stopped hard. Empty = never force, a hung guest then fails the preparation." data-i18n-title="th.clusterGuestForceTitle"><span data-i18n="th.clusterGuestForce">Force-stop guests after (s)</span> <input id="th_cluster_guest_force_after_s" type="number" min="10" placeholder="never" data-i18n-placeholder="th.clusterGuestForcePh" /></label>
-          </div>
-          <p class="help" id="th_cluster_total_hint"></p>
-          <label class="switch" title="Abort the shutdown when the cluster preparation fails." data-i18n-title="th.clusterAbortTitle">
-            <input type="checkbox" id="th_cluster_abort_on_prep_failure" />
-            <span data-i18n="th.clusterAbort">Abort the shutdown if the cluster preparation fails</span></label>
-          <!-- Which guest the appliance itself runs in. Only shown with the guest stop on
-               (by itself or through the Ceph option), because that is the only path that
-               stops guests cluster-wide. Picked
-               from a list and never typed: a wrong vmid means this appliance stops
-               ITSELF in the middle of an outage. -->
-          <div id="applianceBox" hidden>
-            <span class="cfg-label" data-i18n="appl.box">This appliance</span>
-            <div class="row">
-              <label title="The VM or container this appliance itself runs in. It is the one guest that is never stopped." data-i18n-title="appl.pickTitle"><span data-i18n="appl.pick">Runs as guest</span> <select id="ap_self_pick"></select></label>
-              <button type="button" class="btn-ghost btn-sm" id="ap_reload" data-i18n="appl.reload">Load list</button>
-            </div>
-            <p class="help" id="ap_self_state"></p>
-            <!-- Site failover (4.4.0) pins the choice to "not a guest of this cluster": an
-                 appliance inside the cluster goes down with its room. app.js shows this
-                 note and hides the two below while two sites are set. -->
-            <p class="warnnote" id="ap_sitenote" hidden>
-              <svg class="icon"><use href="#i-alert"></use></svg>
-              <span data-i18n="appl.siteForced">Site failover is on, so this appliance has to run outside the cluster, at a third location. Inside, it would go down with its room.</span></p>
-            <p class="help" id="ap_help" data-i18n="appl.help">The node this guest runs on is shut down last; the “this host” mark on that host card follows this selection automatically.</p>
-            <p class="warnnote" id="ap_cephwarn">
-              <svg class="icon"><use href="#i-alert"></use></svg>
-              <span data-i18n-html="appl.cephWarn">This container must <b>not</b> live on Ceph storage. Once the OSDs of the nodes going down
-              drop the pool below <code>min_size</code>, its own disk stops answering and it can no longer shut anything
-              down — halfway through the outage. Use a local storage (local-lvm, local-zfs).</span></p>
-          </div>
-          <p class="warnnote">
-            <svg class="icon"><use href="#i-alert"></use></svg>
-            <span data-i18n-html="th.clusterAbortWarn">Off by default, and that is the safer setting: if the preparation fails, the
-            HA manager stays <b>armed</b> and stops the guests itself — noisier, but the machines still come down.
-            Switching this on means a failed preparation leaves the whole cluster running until the battery is
-            empty and the power simply goes.</span></p>
-          <hr/>
-        </div>
-        <label class="switch"
-          title="Keep the running on-battery countdown when SNMP drops during an outage." data-i18n-title="th.keepShutdownTitle">
-          <input type="checkbox" id="th_keep_shutdown_on_comm_loss" />
-          <span data-i18n="th.keepShutdown">Do not abort the shutdown on connection loss while on battery</span></label>
-        <label title="Optional shutdown on a pure communication loss (overrides the fail-safe)." data-i18n-title="th.commLossTitle"><span data-i18n="th.commLoss">Shutdown on pure communication loss after (min)</span>
-          <input id="th_comm_loss_shutdown_after_min" type="number" placeholder="empty = off" data-i18n-placeholder="th.commLossPh" /></label>
-        <p class="warnnote">
-          <svg class="icon"><use href="#i-alert"></use></svg>
-          <span data-i18n-html="th.warn">Empty by default (fail-safe): an SNMP loss triggers <b>no</b>
-          shutdown, because it is usually a network/UPS defect and not a power outage.
-          Only set this when a prolonged communication loss should deliberately be treated
-          like an outage — the actual power state is unknown then.</span></p>
-      </div>
-
-      <div class="card">
-        <details>
-          <summary><span class="section-num">4</span> <span data-i18n="notif.title">Notifications</span> <span class="muted" data-i18n="notif.optional">(optional)</span>
-            <a class="doclink" href="/manual.html#webhook" data-manual="webhook" target="_blank" rel="noopener" title="Read in the manual: Webhook notifications" data-i18n-title="notif.doc"><svg class="icon"><use href="#i-help"></use></svg></a></summary>
-          <p class="help" data-i18n="notif.help">Every notable event is POSTed to each enabled webhook. Add one target per chat or monitoring system — a failing target never affects the shutdown.</p>
-          <div id="webhookList"></div>
-          <div class="row" style="margin-top:12px;align-items:center">
-            <button id="addWebhookBtn" class="btn-ghost btn-sm" style="flex:0 0 auto" data-i18n="notif.addWebhook">+ Webhook</button>
-          </div>
-          <!-- E-mail targets (#46): queued and sent in the background, never on the shutdown path. -->
-          <h4 style="margin-top:16px" data-i18n="mail.title">E-mail</h4>
-          <div id="emailList"></div>
-          <div class="row" style="margin-top:12px;align-items:center">
-            <button id="addEmailBtn" class="btn-ghost btn-sm" style="flex:0 0 auto" data-i18n="mail.add">+ E-mail</button>
-          </div>
-        </details>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><h3><span class="section-num">5</span> <span data-i18n="sys.title">System</span></h3>
-          <a class="doclink" href="/manual.html#updates" data-manual="updates" target="_blank" rel="noopener" title="Read in the manual: Updates &amp; operation" data-i18n-title="sys.doc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <div class="row" id="sysTimeRow">
-          <label title="Time server for the appliance. Empty = leave the system default." data-i18n-title="sys.ntpTitle"><span data-i18n="sys.ntp">NTP server</span> <input id="ntp_server" placeholder="e.g. pool.ntp.org (empty = unchanged)" data-i18n-placeholder="sys.ntpPh" /></label>
-          <label title="Timezone of the appliance (IANA name). Empty = leave the system default." data-i18n-title="sys.tzTitle"><span data-i18n="sys.tz">Timezone</span> <input id="tz_timezone" placeholder="e.g. Europe/Berlin (empty = unchanged)" data-i18n-placeholder="sys.tzPh" /></label>
-        </div>
-        <p class="help" id="sysDockerNote" hidden data-i18n="sys.dockerNote">Time and timezone are controlled by the Docker host / orchestrator, not by this container.</p>
-        <label class="switch"
-          title="Checks per host on a schedule whether the API token still works." data-i18n-title="sys.selftestTitle">
-          <input type="checkbox" id="selftest_enabled" />
-          <span data-i18n="sys.selftest">Automatic self-test of the Proxmox connection</span></label>
-        <div class="row">
-          <label title="Anchor of the schedule: full hour (0–23) at which the self-test starts." data-i18n-title="sys.selftestHourTitle"><span data-i18n="sys.selftestHour">Self-test start time (hour 0–23)</span> <input id="selftest_hour" type="number" min="0" max="23" /></label>
-          <label title="How often the self-test repeats, anchored at the start time." data-i18n-title="sys.selftestIntervalTitle"><span data-i18n="sys.selftestInterval">Interval</span>
-            <select id="selftest_interval_min">
-              <option value="15" data-i18n="sys.iv15">every 15 min</option>
-              <option value="30" data-i18n="sys.iv30">every 30 min</option>
-              <option value="60" data-i18n="sys.iv60">hourly</option>
-              <option value="120" data-i18n="sys.iv120">every 2 h</option>
-              <option value="180" data-i18n="sys.iv180">every 3 h</option>
-              <option value="360" data-i18n="sys.iv360">every 6 h</option>
-              <option value="720" data-i18n="sys.iv720">every 12 h</option>
-              <option value="1440" data-i18n="sys.iv1440">daily (24 h)</option>
-            </select></label>
-        </div>
-        <label class="switch"
-          title="Off: the event log only mentions the self-test when it fails. The check itself keeps running at the interval above." data-i18n-title="sys.selftestLogOkTitle">
-          <input type="checkbox" id="selftest_log_ok" />
-          <span data-i18n="sys.selftestLogOk">Log successful self-tests to the event log</span></label>
-        <hr/>
-        <span class="cfg-label" data-i18n="sys.historyGroup">History</span>
-        <label class="switch"
-          title="Records runtime, load, charge and power source of every UPS for the History tab." data-i18n-title="sys.historyTitle">
-          <input type="checkbox" id="hist_enabled" />
-          <span data-i18n="sys.history">Record the UPS history</span></label>
-        <div class="row" style="align-items:flex-end">
-          <label title="How long the history is kept, in days (1–365)." data-i18n-title="sys.historyDaysTitle"><span data-i18n="sys.historyDays">Keep the history for (days)</span> <input id="hist_retention_days" type="number" min="1" max="365" /></label>
-          <div style="flex:1 1 160px;min-width:150px">
-            <button type="button" class="btn-ghost btn-sm" id="hist_clear"><svg class="icon"><use href="#i-trash"></use></svg> <span data-i18n="sys.historyClear">Clear history</span></button>
-          </div>
-        </div>
-        <p class="help"><span id="hist_size"></span> <span data-i18n="sys.historyHelp">About 1,440 values per UPS and day — a few MB per UPS over 90 days. Not part of the configuration backup. Switching it off stops both the recording and the History tab; what was recorded stays until it ages out or is cleared.</span></p>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><h3><svg class="icon"><use href="#i-download"></use></svg> <span data-i18n="backup.title">Backup &amp; transfer</span></h3></div>
-        <p class="help" data-i18n="backup.help">Save the configuration as a JSON file or restore it — ideal for reinstalls or migration.</p>
-        <div class="row" style="margin:0;align-items:center">
-          <button id="exportBtn" class="btn-ghost btn-sm" style="flex:0 0 auto"><svg class="icon"><use href="#i-download"></use></svg> <span data-i18n="backup.export">Export (JSON)</span></button>
-          <input type="file" id="importFile" accept="application/json,.json" hidden />
-          <button id="importBtn" class="btn-ghost btn-sm" style="flex:0 0 auto"><svg class="icon"><use href="#i-upload"></use></svg> <span data-i18n="backup.import">Import …</span></button>
-          <span class="muted" id="backupMsg"></span>
-        </div>
-        <p class="warnnote">
-          <svg class="icon"><use href="#i-alert"></use></svg>
-          <span data-i18n="backup.warn">The export file contains credentials in plain text
-          (SNMP community, API token). Store it safely!</span></p>
-      </div>
-
-      <div class="card" id="updCard">
-        <div class="card-h"><h3><svg class="icon"><use href="#i-upload"></use></svg> <span data-i18n="upd.title">Update</span></h3>
-          <a class="doclink" href="/manual.html#updates" data-manual="updates" target="_blank" rel="noopener" title="Read in the manual: Updates &amp; operation" data-i18n-title="sys.doc"><svg class="icon"><use href="#i-help"></use></svg></a></div>
-        <p class="help"><span data-i18n="upd.current">Current version:</span> <b id="upd_version">–</b>.
-          <span data-i18n="upd.helpRest">Upload a release package (.tar.gz/.zip); the system applies it and restarts the service.</span></p>
-        <!-- Both extensions AND MIME types: Safari maps extensions to UTIs and does not
-             recognise the compound ".tar.gz", which greys the file out in the picker.
-             ".tar" is listed because Safari unpacks the archive on download. -->
-        <input type="file" id="updateFile" hidden
-          accept=".tar.gz,.tgz,.tar,.gz,.zip,application/gzip,application/x-gzip,application/x-tar,application/zip" />
-        <div class="row" id="updBtnRow" style="margin:0;align-items:center">
-          <button id="updateBtn" class="btn-warn" style="flex:0 0 auto"><svg class="icon"><use href="#i-upload"></use></svg> <span data-i18n="upd.upload">Upload update package …</span></button>
-          <span class="muted" id="updateMsg"></span>
-        </div>
-        <p class="help" id="upd_result"></p>
-        <details class="help" id="updDiagWrap" style="margin-top:.5rem">
-          <summary data-i18n="upd.diag">Diagnostics (queue &amp; agent log)</summary>
-          <pre id="upd_diag" style="white-space:pre-wrap;overflow:auto;max-height:16rem;font-family:monospace;font-size:.85em"></pre>
-        </details>
-        <p class="help" id="updDockerNote" hidden data-i18n-html="upd.dockerNote"></p>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><h3 data-i18n="pw.title">Change password</h3></div>
-        <div class="row" style="align-items:flex-end">
-          <label title="Enter the currently valid web interface password to confirm." data-i18n-title="pw.currentTitle"><span data-i18n="pw.current">Current password</span> <input id="cur_pw" type="password" autocomplete="current-password" /></label>
-          <label title="New web interface password (at least 6 characters)." data-i18n-title="pw.newTitle"><span data-i18n="pw.new">New password</span> <input id="chg_pw" type="password" autocomplete="new-password" /></label>
-          <button id="changePwBtn" class="btn-ghost" style="flex:0 0 auto" data-i18n="pw.change">Change</button>
-        </div>
-        <span class="muted" id="pwMsg"></span>
-      </div>
-
-      <div class="card sticky">
-        <button id="saveBtn" class="btn-primary"
-          title="Saves all settings and applies them to the running engine immediately." data-i18n-title="save.title">
-          <svg class="icon"><use href="#i-save"></use></svg> <span data-i18n="save.btn">Save configuration</span></button>
-        <span class="muted" id="saveMsg"></span>
       </div>
     </section>
   </main>
 
-  <footer>© 2026 Florian Finder · PVE-UPS ·
-    <a href="https://github.com/ffind-dev/pve-ups" target="_blank" rel="noopener">GitHub</a></footer>
+  <footer class="foot"><span id="version">PVE-UPS</span><span>© 2026 Florian Finder</span>
+    <a href="https://github.com/ffind-dev/pve-ups" target="_blank" rel="noopener"><svg class="icon"><use href="#i-git"></use></svg>GitHub</a></footer>
+
+  <div class="savebar" id="saveBar" hidden><div>
+    <div class="state"><span class="tone t-info" id="saveCount"></span><span class="msg" id="saveMsg" role="status"></span></div>
+    <button type="button" id="discardBtn" class="btn quiet" hidden data-i18n="savebar.discard">Discard</button>
+    <button type="button" id="saveBtn" class="btn primary"><svg class="icon"><use href="#i-check"></use></svg><span data-i18n="savebar.save">Save</span></button>
+  </div></div>
 
   <script src="/i18n/en.js"></script>
   <script src="/i18n/de.js"></script>
   <script src="/i18n/it.js"></script>
   <script src="/i18n.js"></script>
+  <script src="/ui.js"></script>
   <script src="/app.js"></script>
+  <script src="/settings.js"></script>
+  <script src="/overview.js"></script>
   <script src="/history.js"></script>
   <script src="/simulate.js"></script>
   <script src="/email.js"></script>

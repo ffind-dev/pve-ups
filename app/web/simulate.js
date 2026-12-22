@@ -4,6 +4,8 @@
 // to_steps): one step per event the engine wrote, with the UPS, host and cluster states of
 // that moment. The simulation's steps come from the real engine run in a sandbox, so its
 // texts are the very event-log lines a real outage writes (English, like the log).
+// Both draw the same three things from it: what happened when, which UPS feeds which
+// target, and why each target went down or stayed. Copyright 2026 Florian Finder
 
 // "T+12:30" for a simulated offset; real clock time for a replay.
 function simOffset(tSec, opts) {
@@ -35,52 +37,6 @@ function simStepText(step) {
   return text === key ? (d.text || step.kind) : text;
 }
 
-// One line of the step list. Shared by the simulation and the replay.
-function simStepItem(s, i, names, opts, current, past) {
-  const d = s.data || {};
-  return `<li><button type="button" data-i="${i}" class="sim-step k-${esc(s.kind)} sev-${esc(d.severity || "")}${
-      current ? " is-current" : ""}${past ? " is-past" : ""}">
-      <span class="sim-t">${esc(simOffset(s.t, opts))}</span>
-      ${s.code ? `<span class="sim-code">${Number(s.code)}</span>` : "<span class=\"sim-code\"></span>"}
-      <span class="sim-text"><span>${esc(simStepText(s))}${
-        d.duration_s ? ` <span class="muted">· ${esc(t("sim.took", { s: d.duration_s }))}</span>` : ""}</span>${
-        d.detail ? `<span class="sim-detail">${esc(d.detail)}</span>` : ""}</span></button></li>`;
-}
-
-function simChips(s) {
-  return Object.entries(s.clusters || {}).map(([name, c]) => {
-    const bits = [];
-    if (c.prep) bits.push(t("sim.chip.prep." + c.prep));
-    if (c.mode) bits.push(t("sim.chip.mode." + c.mode));
-    return `<span class="chip">${esc(t("sim.chip.cluster", { name }))}: ${esc(bits.join(" · ") || "–")}</span>`;
-  }).join(" ");
-}
-
-// "Why each host": the result so far, with the reason in words.
-function simWhyRows(result, names) {
-  return (result.why || []).map((r) => {
-    // Worded like the host settings: "UPS-A AND UPS-B" / "UPS-A OR UPS-B".
-    const joiner = ` ${t(r.policy === "any" ? "hosts.policyOr" : "hosts.policyAnd")} `;
-    const fed = (r.feeds || []).map((f) => names.ups[f] || f).join(joiner) || "–";
-    const res = r.result === "down"
-      ? `<span class="pill crit">${esc(r.stage ? t("sim.result.down", { stage: r.stage }) : t("sim.result.downNoStage"))}</span>`
-      : r.due
-        ? `<span class="pill warn">${esc(t("sim.result.due"))}</span>`
-        : `<span class="pill ok">${esc(t("sim.result.stays"))}</span>`;
-    let why = r.reason || "";
-    if (r.result !== "down" && !r.due) {
-      const waiting = (r.waiting || []).map((w) =>
-        t("sim.waitingOne", { ups: names.ups[w.ups] || w.ups, state: t("sim.state." + w.state) }));
-      why = waiting.length
-        ? t(r.policy === "any" ? "sim.waitingAny" : "sim.waitingAll", { list: waiting.join(", ") })
-        : t("sim.result.noFeed");
-    }
-    return `<tr><td>${esc(r.name)}${r.this_host ? " ★" : ""}</td>
-      <td>${esc(fed)}</td>
-      <td>${res}</td><td class="muted">${esc(why)}</td></tr>`;
-  }).join("");
-}
-
 function simWarningText(w, names) {
   const p = { ...w };
   if (Array.isArray(w.staying)) p.staying = w.staying.join(", ");
@@ -95,106 +51,264 @@ function simWarningText(w, names) {
   return t("sim.warn." + w.kind, p);
 }
 
-// Mount a player into ``root``. ``opts.replay``: a recorded outage (real clock, from
-// ``opts.start``, epoch seconds). Returns {destroy()} so the caller can drop it again.
-function mountOutagePlayer(root, result, opts = {}) {
-  const names = simNames(result);
-  const steps = result.steps || [];
-  root.innerHTML = `
-    <div class="sim-player">
-      <div class="sim-warnings"></div>
-      <svg class="topo sim" width="100%"></svg>
-      <div class="sim-chips"></div>
-      <div class="sim-controls">
-        <button type="button" class="btn-ghost btn-sm sim-play">${svgIcon("i-play")} ${esc(t("sim.play"))}</button>
-        <span class="sim-speed" role="group" aria-label="${esc(t("sim.speed"))}">
-          ${[1, 2, 4].map((x) => `<button type="button" class="btn-ghost btn-sm" data-speed="${x}">${x}×</button>`).join("")}
-        </span>
-        <input type="range" class="sim-scrub" min="0" max="${Math.max(0, steps.length - 1)}" value="0"
-          aria-label="${esc(t("sim.scrub"))}">
-        <span class="sim-clock"></span>
-      </div>
-      <ol class="sim-steps"></ol>
-      <h4>${esc(t("sim.why.title"))}</h4>
-      <div class="table-wrap"><table class="sim-why">
-        <thead><tr><th>${esc(t("sim.why.host"))}</th><th>${esc(t("sim.why.feeds"))}</th>
-          <th>${esc(t("sim.why.result"))}</th><th>${esc(t("sim.why.reason"))}</th></tr></thead>
-        <tbody></tbody></table></div>
-      ${opts.note ? `<p class="help">${esc(opts.note)}</p>` : ""}
-    </div>`;
-  const $q = (sel) => root.querySelector(sel);
-  const svg = $q("svg.topo"), list = $q(".sim-steps"), scrub = $q(".sim-scrub");
-  const playBtn = $q(".sim-play"), clock = $q(".sim-clock");
-  let idx = 0, timer = null, speed = 1;
+// One line of the log. Shared by the simulation and the replay.
+function simStepItem(s, i, opts) {
+  const d = s.data || {};
+  const tone = d.severity === "critical" ? "crit" : d.severity === "warning" ? "hot" : "none";
+  return `<li><button type="button" data-i="${i}" class="sim-step t-${tone}">
+      <span class="muted">${esc(simOffset(s.t, opts))}</span>
+      <span class="code">${s.code ? Number(s.code) : ""}</span>
+      <span>${esc(simStepText(s))}${
+        d.duration_s ? ` <span class="muted">· ${esc(t("sim.took", { s: d.duration_s }))}</span>` : ""}${
+        d.detail ? `<span class="d">${esc(d.detail)}</span>` : ""}</span></button></li>`;
+}
 
-  const warnings = result.warnings || [];
-  $q(".sim-warnings").innerHTML = warnings.map((w) =>
-    `<div class="callout ${w.kind === "uninspected" ? "info" : "warn"}">${esc(simWarningText(w, names))}</div>`).join("");
+const SIM_LOOK = {
+  mains: ["ok", "i-plug"], battery: ["hot", "i-bolt"], low: ["hot", "i-battlow"], lost: ["none", "i-nolink"],
+  triggered: ["crit", "i-power"], lost_triggered: ["crit", "i-power"], bypass: ["none", "i-info"], other: ["none", "i-info"],
+};
+const simLook = (state) => SIM_LOOK[state] || SIM_LOOK.other;
+const simStateText = (state) => {
+  const key = "sim.state." + state, text = t(key);
+  return text === key ? state : text;
+};
+const simDead = (state) => state === "triggered" || state === "lost_triggered";
 
-  list.innerHTML = steps.map((s, i) => simStepItem(s, i, names, opts, false, false)).join("");
+// The columns at one step. ``readings``: what the simulated UPS report (simulation only).
+function simSupply(r, s, readings, live) {
+  const now = s.ups || {};
+  return {
+    ups: (r.ups || []).map((u) => {
+      const state = now[u.id] || "mains", [tone, icon] = simLook(state), left = readings && readings[u.id];
+      return { id: u.id, name: u.name, tone, icon, text: simStateText(state),
+        vals: left && known(left.runtime_min)
+          ? `<span class="val">${svgIcon("i-clock")}${esc(t("sim.runtimeLeft", { min: numText(left.runtime_min) }))}</span>` : "" };
+    }),
+    targets: (r.hosts || []).map((h) => {
+      const st = (s.hosts || {})[h.key] || {}, feeds = h.feeds || [], w = (r.why || []).find((x) => x.key === h.key) || {};
+      const out = feeds.filter((f) => (now[f] || "mains") !== "mains");
+      const type = live && (((lastStatus && lastStatus.hosts) || []).find((x) => x.id === h.key) || {}).type;
+      return { id: h.key, name: h.name + (h.this_host ? " ★" : ""), icon: TYPE_ICONS[type] || "i-server",
+        sub: [h.cluster ? t("sim.chip.cluster", { name: h.cluster }) : "", h.site].filter(Boolean).join(" · "),
+        policy: policyWord(feeds, w.policy), feeds, half: out.length < feeds.length && w.policy !== "any" ? out : [],
+        state: simResult(st.state === "down", st.state === "due", st.stage) };
+    }),
+  };
+}
 
-  const feeds = {};
-  (result.hosts || []).forEach((h) => { feeds[h.key] = h.feeds || []; });
-  const upsNodes = (result.ups || []).map((u) => ({ id: u.id, name: u.name }));
-  const hostNodes = (result.hosts || []).map((h) => ({
-    key: h.key, name: h.name, this_host: h.this_host, site: h.site, ups_ids: h.feeds || [],
-  }));
+function simResult(down, due, stage) {
+  return down ? toneHtml("none", "i-power", stage ? t("sim.result.down", { stage }) : t("sim.result.downNoStage"))
+    : due ? toneHtml("hot", "i-clock", t("sim.result.due")) : toneHtml("ok", "i-check", t("sim.result.stays"));
+}
 
-  function show(i) {
-    idx = Math.max(0, Math.min(steps.length - 1, i));
-    const s = steps[idx];
-    if (!s) return;
-    drawTopology(svg, upsNodes, hostNodes, null, s);
-    $q(".sim-chips").innerHTML = simChips(s);
-    scrub.value = idx;
-    clock.textContent = simOffset(s.t, opts);
+// What happened when: the changes between two steps, one line per kind and moment. ``at``
+// is the step being looked at; what a recording holds after it is drawn as still to come.
+function simCourse(r, at, opts) {
+  const names = simNames(r), out = [];
+  let ups = {}, hosts = {}, clusters = {};
+  (r.steps || []).forEach((s, i) => {
+    const time = simOffset(s.t, opts), next = i > at;
+    // Same kind, same moment: one line with all names.
+    const add = (key, name, line) => {
+      const same = out.find((x) => x.key === key && x.time === time && x.next === next);
+      if (same) same.names.push(name); else out.push({ key, time, next, names: [name], ...line });
+    };
+    if (i === at + 1) out.push({ marker: true });
+    if (s.kind === "restart") out.push({ time, next, tone: "info", icon: "i-info", what: t("sim.step.restart"), names: [] });
+    Object.entries(s.ups || {}).forEach(([id, state]) => {
+      const was = ups[id] || "mains";
+      if (state === was || (simDead(state) && simDead(was))) return;
+      const [tone, icon] = simLook(state);
+      add("u" + state, names.ups[id] || id, { tone, icon, what: simDead(state) ? t("course.trigger")
+        : state === "battery" && was === "mains" ? t("course.power_gone")
+          : state === "mains" ? t("course.mains_back") : simStateText(state) });
+    });
+    Object.entries(s.clusters || {}).forEach(([name, c]) => {
+      const was = clusters[name] || {};
+      if (c.mode && c.mode !== was.mode) {
+        out.push({ time, next, tone: "info", icon: "i-cluster", what: t("sim.chip.mode." + c.mode), names: [t("sim.chip.cluster", { name })] });
+      }
+      if (c.prep && c.prep !== was.prep) {
+        const bad = c.prep === "failed";
+        out.push({ time, next, tone: bad ? "crit" : "info", icon: bad ? "i-stop" : "i-cluster",
+          what: t("sim.chip.prep." + c.prep), names: [t("sim.chip.cluster", { name })] });
+      }
+    });
+    Object.entries(s.hosts || {}).forEach(([key, h]) => {
+      const was = (hosts[key] || {}).state;
+      if (h.state === "down" && was !== "down") {
+        add("d" + (h.stage || ""), names.hosts[key] || key, { tone: "none", icon: "i-power", what: t("course.shutdown"),
+          right: h.stage ? t("course.stage", { stage: h.stage }) : "" });
+      }
+    });
+    if (s.kind === "end") out.push({ time, next, tone: "none", icon: "i-check", what: simStepText(s), names: [] });
+    ups = s.ups || ups;
+    hosts = s.hosts || hosts;
+    clusters = s.clusters || clusters;
+  });
+  if (!out.some((x) => x.marker)) out.push({ marker: true });
+  const here = (r.steps || [])[at];
+  // Nothing has happened yet: a marker alone would say nothing.
+  if (out.length < 2) return "";
+  return sequenceHtml(out.map((x) => x.marker
+    ? { now: opts.clock || simOffset(here ? here.t : 0, opts), label: t("col.now") }
+    : { ...x, who: x.names.length ? boldNames(x.names) : "", right: esc(x.right || "") }));
+}
+
+function simClusterLine(s) {
+  return Object.entries(s.clusters || {}).map(([name, c]) => {
+    const bits = [];
+    if (c.prep) bits.push(t("sim.chip.prep." + c.prep));
+    if (c.mode) bits.push(t("sim.chip.mode." + c.mode));
+    const bad = c.prep === "failed";
+    return bits.length ? toneHtml(bad ? "crit" : "info", bad ? "i-stop" : "i-cluster", `${t("sim.chip.cluster", { name })}: ${bits.join(" · ")}`) : "";
+  }).join("");
+}
+
+// "Why each target": the result so far, with the reason in words.
+function simWhyRows(result, names) {
+  const cap = (key, html) => `<td data-l="${esc(t(key))}">${html}</td>`;
+  return (result.why || []).map((r) => {
+    // Worded like the target settings: "UPS-A AND UPS-B" / "UPS-A OR UPS-B".
+    const joiner = ` ${t(r.policy === "any" ? "hosts.policyOr" : "hosts.policyAnd")} `;
+    const fed = (r.feeds || []).map((f) => names.ups[f] || f).join(joiner) || "–";
+    let why = r.reason || "";
+    if (r.result !== "down" && !r.due) {
+      const waiting = (r.waiting || []).map((w) =>
+        t("sim.waitingOne", { ups: names.ups[w.ups] || w.ups, state: simStateText(w.state) }));
+      why = waiting.length
+        ? t(r.policy === "any" ? "sim.waitingAny" : "sim.waitingAll", { list: waiting.join(", ") })
+        : t("sim.result.noFeed");
+    }
+    return `<tr>${cap("col.target", `<b>${esc(r.name)}${r.this_host ? " ★" : ""}</b>`)}${cap("sim.why.feeds", esc(fed))}${
+      cap("sim.why.result", simResult(r.result === "down", r.due, r.stage))}${cap("sim.why.reason", esc(why))}</tr>`;
+  }).join("");
+}
+
+function simWarningsHtml(result, names) {
+  return (result.warnings || []).map((w) => noteHtml(w.kind === "uninspected" ? "info" : "hot", esc(simWarningText(w, names)))).join("");
+}
+
+// The panels of an outage. ``opts``: {replay, start, onStep(i), ids}. ``draw`` shows step
+// ``idx`` of ``result``; ``pinned`` says whether the reader chose that step.
+class OutageView {
+  constructor(root, opts = {}) {
+    this.root = root;
+    this.opts = opts;
+    const head = (icon, title, more = "") => `<header><h2>${svgIcon(icon)}<span>${esc(title)}</span></h2>${more}</header>`;
+    root.innerHTML = `
+      <div class="panel o-course">${head("i-clock", t("sec.course"))}<ol class="seq"></ol></div>
+      <div class="panel">${head("i-plug", t("sec.supply_chain"))}
+        <div class="scroll-x"><div class="supply"></div></div><div class="seq-stay" hidden></div></div>
+      <div class="sim-split">
+        <div class="panel">${head("i-list", t("sim.why.title"))}
+          <div class="scroll-x"><table class="table cards sim-why"><thead><tr><th>${esc(t("col.target"))}</th><th>${esc(t("sim.why.feeds"))}</th>
+            <th>${esc(t("sim.why.result"))}</th><th>${esc(t("sim.why.reason"))}</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="panel">${head("i-list", t(opts.replay ? "hist.replayLog" : "sim.log"),
+          `<button type="button" class="btn quiet push o-back" hidden>${esc(t("sim.backLive"))}</button>`)}<ol class="sim-log"></ol></div>
+      </div>`;
+    const q = (s) => root.querySelector(s);
+    this.course = q(".seq");
+    this.supply = new Supply(q(".supply"));
+    this.chips = q(".seq-stay");
+    this.why = q(".sim-why tbody");
+    this.log = q(".sim-log");
+    this.back = q(".o-back");
+    this.log.onclick = (e) => {
+      const b = e.target.closest(".sim-step");
+      if (b) opts.onStep(Number(b.dataset.i));
+    };
+    this.back.onclick = () => opts.onStep(null);
+  }
+
+  draw(result, idx, pinned = false, clock = "") {
+    const steps = result.steps || [], s = steps[idx], names = simNames(result), list = this.log;
+    const o = { ...this.opts, clock };
+    const nearBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 30;
+    setHtml(list, steps.map((x, i) => simStepItem(x, i, o)).join(""));
     list.querySelectorAll(".sim-step").forEach((b) => {
       const n = Number(b.dataset.i);
       b.classList.toggle("is-current", n === idx);
-      b.classList.toggle("is-past", n < idx);
+      if (n === idx) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
     });
-    // Keep the current step in view inside the list — by scrolling the list only, never
-    // the page, so clicking a step or dragging the scrubber does not make the page jump.
-    const cur = list.querySelector(`.sim-step[data-i="${idx}"]`);
-    if (cur) {
+    const cur = list.querySelector(".is-current");
+    if (!this.opts.replay && !pinned) { if (nearBottom) list.scrollTop = list.scrollHeight; } else if (cur) {
+      // Keep the current step in view inside the list — by scrolling the list only, never
+      // the page, so clicking a step or dragging the scrubber does not make the page jump.
       const lr = list.getBoundingClientRect(), cr = cur.getBoundingClientRect();
       if (cr.top < lr.top) list.scrollTop -= lr.top - cr.top;
       else if (cr.bottom > lr.bottom) list.scrollTop += cr.bottom - lr.bottom;
     }
+    this.back.hidden = this.opts.replay || !pinned;
+    const course = simCourse(result, idx, o);
+    setHtml(this.course, course);
+    this.root.querySelector(".o-course").hidden = !course;
+    this.supply.update(simSupply(result, s || {}, pinned ? null : result.readings, !this.opts.replay));
+    const line = simClusterLine(s || {});
+    setHtml(this.chips, line);
+    this.chips.hidden = !line;
+    setHtml(this.why, simWhyRows(result, names));
   }
+}
 
+// Mount the replay of a recorded outage: controls into ``ctl``, panels into ``root``.
+// ``opts.start``: when it began, epoch seconds. Returns {destroy()} to drop it again.
+function mountOutagePlayer(root, ctl, result, opts = {}) {
+  const steps = result.steps || [];
+  let idx = 0, timer = null, speed = 1;
+  ctl.innerHTML = `${btnHtml("sim-play", "i-play", t("sim.play"))}
+    <div class="seg" role="group" aria-label="${esc(t("sim.speed"))}">${
+      [1, 2, 4].map((x) => `<button type="button" data-speed="${x}">${x}×</button>`).join("")}</div>
+    <input type="range" class="sim-scrub" min="0" max="${Math.max(0, steps.length - 1)}" value="0" aria-label="${esc(t("sim.scrub"))}">
+    <span class="sim-clock"></span>`;
+  const notes = document.createElement("div");
+  notes.className = "stack";
+  notes.innerHTML = simWarningsHtml(result, simNames(result)) + (opts.notes || "");
+  const panels = document.createElement("div");
+  panels.className = "stack";
+  root.replaceChildren(notes, panels);
+  const view = new OutageView(panels, { ...opts, replay: true, onStep: (i) => { stop(); show(i); } });
+  const playBtn = ctl.querySelector(".sim-play"), scrub = ctl.querySelector(".sim-scrub");
+  const label = (icon, key) => { playBtn.innerHTML = `${svgIcon(icon)}<span>${esc(t(key))}</span>`; };
+  const setSpeed = (x) => {
+    speed = x;
+    ctl.querySelectorAll("[data-speed]").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.speed) === x);
+      b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === x));
+    });
+  };
+
+  function show(i) {
+    idx = Math.max(0, Math.min(steps.length - 1, i));
+    if (!steps[idx]) return;
+    view.draw(result, idx);
+    scrub.value = idx;
+    ctl.querySelector(".sim-clock").textContent = simOffset(steps[idx].t, { ...opts, replay: true });
+  }
   function stop() {
     if (timer) clearInterval(timer);
     timer = null;
-    playBtn.innerHTML = `${svgIcon("i-play")} ${esc(t("sim.play"))}`;
+    label("i-play", "sim.play");
   }
   function play() {
     if (idx >= steps.length - 1) show(0);
-    playBtn.innerHTML = `${svgIcon("i-pause")} ${esc(t("sim.pause"))}`;
+    label("i-pause", "sim.pause");
     timer = setInterval(() => {
       if (idx >= steps.length - 1) { stop(); return; }
       show(idx + 1);
     }, 1400 / speed);
   }
   playBtn.onclick = () => (timer ? stop() : play());
-  root.querySelectorAll("[data-speed]").forEach((b) => {
+  ctl.querySelectorAll("[data-speed]").forEach((b) => {
     b.onclick = () => {
-      speed = Number(b.dataset.speed);
-      root.querySelectorAll("[data-speed]").forEach((x) => x.classList.toggle("is-active", x === b));
+      setSpeed(Number(b.dataset.speed));
       if (timer) { stop(); play(); }
     };
   });
-  root.querySelector('[data-speed="1"]').classList.add("is-active");
   scrub.oninput = () => { stop(); show(Number(scrub.value)); };
-  list.onclick = (e) => {
-    const b = e.target.closest(".sim-step");
-    if (b) { stop(); show(Number(b.dataset.i)); }
-  };
-
-  $q(".sim-why tbody").innerHTML = simWhyRows(result, names);
-
+  setSpeed(1);
   show(0);
-  return { destroy() { stop(); root.innerHTML = ""; } };
+  return { destroy() { stop(); root.innerHTML = ""; ctl.innerHTML = ""; } };
 }
 
 // --- Simulation tab: an interactive, time-driven simulation (#58) ----------------------
@@ -205,6 +319,7 @@ const SIM_STATES = ["mains", "battery", "low", "lost"];
 const sim = {
   sid: null, states: {}, running: false, speed: 60, busy: false, timer: null,
   result: null, pinned: null,   // pinned: index of a past step being looked at, or null
+  view: null,                   // the panels, while there is a result
   // gen: bumped by "Start over" and "End simulation" — a reply of an older generation is
   // dropped instead of bringing back a session that is gone. pendingUps / queued: UPS
   // switches and manual steps made while a request is in flight, sent right after it.
@@ -218,20 +333,21 @@ function simRenderControls() {
   if (!box) return;
   const ups = simUpsList();
   // Nothing to simulate without a UPS: say so instead of offering a button that does nothing.
-  if ($("simRunBtn")) $("simRunBtn").disabled = !ups.length;
+  $("simRunBtn").disabled = !ups.length;
+  $("simPresets").parentElement.hidden = !ups.length;
   if (!ups.length) {
-    box.innerHTML = `<p class="help">${esc(t("sim.empty"))}</p>`;
+    setHtml(box, `<p class="muted">${esc(t("sim.empty"))}</p>`);
     return;
   }
-  const reads = (sim.result && sim.result.readings) || {};
-  box.innerHTML = ups.map((u) => {
+  setHtml(box, ups.map((u) => {
     const cur = sim.states[u.id] || "mains";
-    const r = reads[u.id] && reads[u.id].runtime_min;
-    return `<div class="sim-ups"><span class="sim-ups-name">${esc(u.name || u.id)}${
-      sim.sid && r != null ? ` <span class="muted">· ${esc(t("sim.runtimeLeft", { min: r }))}</span>` : ""}</span>
-      <div class="hseg" role="group">${SIM_STATES.map((st) =>
-        `<button type="button" class="hseg-btn${cur === st ? " active" : ""}" data-ups="${esc(u.id)}" data-st="${st}">${esc(t("sim.state." + st))}</button>`).join("")}</div></div>`;
-  }).join("");
+    return `<div class="sim-ups"><b class="name">${esc(u.name || u.id)}</b>
+      <div class="seg" role="group" aria-label="${esc(u.name || u.id)}">${SIM_STATES.map((st) => {
+        const [tone, icon] = simLook(st), on = cur === st;
+        return `<button type="button" class="t-${tone}${on ? " active" : ""}" aria-pressed="${on}" data-ups="${esc(u.id)}" data-st="${st}">${
+          svgIcon(icon, "sm")}<span>${esc(simStateText(st))}</span></button>`;
+      }).join("")}</div></div>`;
+  }).join(""));
   box.onclick = (e) => {
     const b = e.target.closest("[data-st]");
     if (b) simSetStates({ [b.dataset.ups]: b.dataset.st });
@@ -240,7 +356,7 @@ function simRenderControls() {
 
 function simPresets() {
   const ups = simUpsList();
-  const presets = [{ label: t("sim.preset.all"), set: Object.fromEntries(ups.map((u) => [u.id, "battery"])) }];
+  const presets = [{ label: t("sim.preset.all"), icon: "i-bolt", set: Object.fromEntries(ups.map((u) => [u.id, "battery"])) }];
   const sites = {};
   ((lastStatus && lastStatus.hosts) || []).forEach((h) => {
     if (!h.site) return;
@@ -248,13 +364,13 @@ function simPresets() {
     (h.feeds || []).forEach((f) => sites[h.site].add(f.id));
   });
   Object.keys(sites).sort().forEach((site) => presets.push({
-    label: t("sim.preset.site", { site }),
+    label: t("sim.preset.site", { site }), icon: "i-bolt",
     set: Object.fromEntries(ups.map((u) => [u.id, sites[site].has(u.id) ? "battery" : "mains"])),
   }));
-  if (ups.length) presets.push({ label: t("sim.preset.lostOne"), set: { [ups[0].id]: "lost" } });
-  presets.push({ label: t("sim.preset.none"), set: Object.fromEntries(ups.map((u) => [u.id, "mains"])) });
+  if (ups.length) presets.push({ label: t("sim.preset.lostOne"), icon: "i-nolink", set: { [ups[0].id]: "lost" } });
+  presets.push({ label: t("sim.preset.none"), icon: "i-plug", set: Object.fromEntries(ups.map((u) => [u.id, "mains"])) });
   $("simPresets").innerHTML = presets.map((p, i) =>
-    `<button type="button" class="btn-ghost btn-sm" data-preset="${i}">${esc(p.label)}</button>`).join("");
+    `<button type="button" class="btn quiet" data-preset="${i}">${svgIcon(p.icon)}<span>${esc(p.label)}</span></button>`).join("");
   $("simPresets").onclick = (e) => {
     const b = e.target.closest("[data-preset]");
     if (b) simSetStates(presets[Number(b.dataset.preset)].set);
@@ -331,10 +447,10 @@ function simEnd(message) {
   sim.sid = null;
   sim.result = null;
   sim.pinned = null;
-  ["simSteps", "simChips", "simWhy", "simWarnings"].forEach((id) => { if ($(id)) $(id).innerHTML = ""; });
-  if ($("simTopo")) $("simTopo").innerHTML = "";
-  if ($("simClock")) $("simClock").textContent = "T+0:00";
-  if ($("simBackLive")) $("simBackLive").hidden = true;
+  sim.view = null;
+  $("simOut").innerHTML = "";
+  setHtml($("simWarnings"), "");
+  $("simClock").textContent = "T+0:00";
   $("simStatus").textContent = message || "";
   simRenderControls();
   simRenderButtons();
@@ -375,10 +491,12 @@ function simRenderButtons() {
   const started = !!sim.sid;
   $("simRunBtn").hidden = started;
   $("simLive").hidden = !started;
-  $("simPauseBtn").innerHTML = sim.running
-    ? `${svgIcon("i-pause")} ${esc(t("sim.pause"))}` : `${svgIcon("i-play")} ${esc(t("sim.resume"))}`;
-  document.querySelectorAll("#simRate [data-speed]").forEach((b) =>
-    b.classList.toggle("active", Number(b.dataset.speed) === sim.speed));
+  setHtml($("simPauseBtn"), `${svgIcon(sim.running ? "i-pause" : "i-play")}<span>${esc(t(sim.running ? "sim.pause" : "sim.resume"))}</span>`);
+  document.querySelectorAll("#simRate [data-speed]").forEach((b) => {
+    const on = Number(b.dataset.speed) === sim.speed;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
 }
 
 function simRender() {
@@ -390,29 +508,14 @@ function simRender() {
   simRenderControls();
   $("simClock").textContent = simOffset(r.clock_s);
   if (r.all_down && sim.running) simStop();
-  const names = simNames(r);
   const steps = r.steps || [];
-  const idx = sim.pinned != null && sim.pinned < steps.length ? sim.pinned : steps.length - 1;
-  const s = steps[idx];
-  const list = $("simSteps");
-  const nearBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 30;
-  list.innerHTML = steps.map((st, i) => simStepItem(st, i, names, {}, i === idx, i < idx)).join("");
-  if (sim.pinned == null && nearBottom) list.scrollTop = list.scrollHeight;
-  $("simBackLive").hidden = sim.pinned == null;
-  $("simWarnings").innerHTML = (r.warnings || []).map((w) =>
-    `<div class="callout ${w.kind === "uninspected" ? "info" : "warn"}">${esc(simWarningText(w, names))}</div>`).join("");
-  if (s) {
-    const hostNodes = (r.hosts || []).map((h) => ({
-      key: h.key, name: h.name, this_host: h.this_host, site: h.site, ups_ids: h.feeds || [],
-    }));
-    drawTopology($("simTopo"), (r.ups || []).map((u) => ({ id: u.id, name: u.name })), hostNodes, null, s);
-    $("simChips").innerHTML = simChips(s);
-  }
-  $("simWhy").innerHTML = simWhyRows(r, names);
+  const pinned = sim.pinned != null && sim.pinned < steps.length;
+  sim.view = sim.view || new OutageView($("simOut"), { onStep: (i) => { sim.pinned = i; simRender(); } });
+  sim.view.draw(r, pinned ? sim.pinned : steps.length - 1, pinned, pinned ? "" : simOffset(r.clock_s));
+  setHtml($("simWarnings"), simWarningsHtml(r, simNames(r)));
 }
 
 function simMount() {
-  if (!$("simScenario")) return;
   simRenderControls();
   simPresets();
   $("simRunBtn").onclick = simStart;
@@ -429,13 +532,6 @@ function simMount() {
     sim.speed = Number(b.dataset.speed);
     simRenderButtons();
   };
-  $("simSteps").onclick = (e) => {
-    const b = e.target.closest(".sim-step");
-    if (!b) return;
-    sim.pinned = Number(b.dataset.i);
-    simRender();
-  };
-  $("simBackLive").onclick = () => { sim.pinned = null; simRender(); };
   simRenderButtons();
 }
 

@@ -1,7 +1,7 @@
 """UI i18n consistency checks (regex-based, no JS engine needed).
 
 Enforces: all dictionaries define identical key sets, no duplicate keys, and every
-key referenced from index.html (data-i18n* attributes) or app.js (literal t() calls)
+key referenced from index.html (data-i18n* attributes) or a script (literal t() calls)
 exists in the English dictionary. Dynamic keys built at runtime ("theme." + mode,
 "state.engine." + s, ...) are covered by the key-set checks on the dictionaries.
 """
@@ -13,13 +13,23 @@ WEB = Path(__file__).resolve().parents[1] / "app" / "web"
 
 # One dictionary entry per line:   "some.key": "..." / function
 KEY_RE = re.compile(r'^\s*"([^"]+)":', re.MULTILINE)
-# Literal t("key") / t('key') calls in app.js (not preceded by an identifier char).
+# Literal t("key") / t('key') calls in a script (not preceded by an identifier char).
 T_CALL_RE = re.compile(r"""(?<![A-Za-z0-9_$])t\(\s*["']([^"']+)["']""")
 # data-i18n, data-i18n-html, data-i18n-title, data-i18n-placeholder in index.html.
 ATTR_RE = re.compile(r'data-i18n(?:-[a-z]+)*="([^"]+)"')
 
 # All shipped UI dictionaries; a new language joins the checks by joining this tuple.
 DICTS = ("en.js", "de.js", "it.js")
+
+
+def scripts() -> list[Path]:
+    """Every script of the UI, found by itself: a new file is checked without being listed.
+
+    Without i18n.js, which defines t() and only names examples in its comments.
+    """
+    found = sorted(p for p in WEB.glob("*.js") if p.name != "i18n.js")
+    assert WEB / "app.js" in found
+    return found
 
 
 def dict_keys(fname: str) -> list[str]:
@@ -136,16 +146,16 @@ def test_manual_deep_links_resolve_in_both_manuals():
     """Every anchor the UI deep-links to must exist in manual.html *and* handbuch.html.
 
     The links are built from data-manual attributes (static markup and, for the per-type
-    host hint, from app.js), so a renamed section would silently land readers at the top
+    host hint, from a script), so a renamed section would silently land readers at the top
     of the document in one language only.
     """
     anchors = set()
-    for name in ("index.html", "app.js"):
-        anchors |= set(re.findall(r'data-manual="([a-z0-9-]+)"', (WEB / name).read_text(encoding="utf-8")))
-    # app.js also assigns the attribute at runtime: doc.dataset.manual = … ? "a" : "b"
-    js = (WEB / "app.js").read_text(encoding="utf-8")
-    for line in re.findall(r"dataset\.manual\s*=\s*(.+)", js):
-        anchors |= set(re.findall(r'"([a-z0-9-]+)"', line))
+    for path in (WEB / "index.html", *scripts()):
+        src = path.read_text(encoding="utf-8")
+        anchors |= set(re.findall(r'data-manual="([a-z0-9-]+)"', src))
+        # Scripts also assign the attribute at runtime: doc.dataset.manual = … ? "a" : "b"
+        for line in re.findall(r"dataset\.manual\s*=\s*(.+)", src):
+            anchors |= set(re.findall(r'"([a-z0-9-]+)"', line))
     assert "token-pbs" in anchors and "token-pve" in anchors, "host hint links not detected"
 
     for manual in ("manual.html", "handbuch.html"):
@@ -161,11 +171,10 @@ def test_host_type_keys_exist_in_both_dictionaries():
     kinds = [t.value for t in HostType]
     assert sorted(kinds) == sorted(TARGET_MODELS), "HostType and the model map drifted apart"
     missing = _both_dictionaries_define("htype.", kinds)
-    # Two more dynamic keys per type: the hint under the host form
-    # (t("htype." + ty + "Help")) and the short label used where the full product name
-    # would blow up the column (t("htype." + ty + "Short"), see hostTypeLabel).
-    for suffix in ("Help", "Short"):
-        missing += _both_dictionaries_define("htype.", [f"{k}{suffix}" for k in kinds])
+    # Two more dynamic keys per type: the hint next to the type field (setHint) and the
+    # short label used where the full product name would blow up the column (hostTypeLabel).
+    missing += _both_dictionaries_define("htype.", [f"{k}Short" for k in kinds])
+    missing += _both_dictionaries_define("hint.h_type.", kinds)
     assert not missing, f"host types without a dictionary entry: {missing}"
 
     # The host dropdown is built in JS; a type missing there is unreachable in the UI.
@@ -228,7 +237,7 @@ def test_webhook_format_keys_exist_in_both_dictionaries():
     assert sorted(kinds) == sorted(FORMATTERS), "WebhookFormat and notify.FORMATTERS drifted apart"
     # Label plus the help text shown below the dropdown (app.js builds that key dynamically).
     missing = _both_dictionaries_define("whfmt.", kinds) + _both_dictionaries_define(
-        "whfmt.", [f"{k}Help" for k in kinds]
+        "hint.w_format.", kinds
     )
     assert not missing, f"formats without a dictionary entry: {missing}"
     assert _js_option_values("WEBHOOK_FORMATS") == kinds
@@ -241,7 +250,7 @@ def test_webhook_level_keys_exist_in_both_dictionaries():
 
     kinds = [lv.value for lv in WebhookLevel]
     assert kinds == [db.INFO, db.WARNING, db.CRITICAL], "WebhookLevel and db severities drifted apart"
-    missing = _both_dictionaries_define("whlvl.", kinds)
+    missing = _both_dictionaries_define("opt.sev_", kinds)
     assert not missing, f"levels without a dictionary entry: {missing}"
     assert _js_option_values("WEBHOOK_LEVELS") == kinds
 
@@ -255,7 +264,7 @@ def test_selftest_interval_options_match_the_backend():
     from app.config import SELFTEST_INTERVALS
 
     block = re.search(
-        r'<select id="selftest_interval_min">(.*?)</select>',
+        r'<select id="selftest_interval_min"[^>]*>(.*?)</select>',
         (WEB / "index.html").read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -273,12 +282,12 @@ def test_email_tls_keys_exist_in_both_dictionaries():
 
 
 def test_every_script_uses_only_known_keys():
-    """app.js is checked above; the other scripts (history, simulation, e-mail) too."""
+    """Not only app.js: every script in the folder, and the markup a script builds."""
     en = set(dict_keys("en.js"))
-    for name in ("history.js", "simulate.js", "email.js"):
-        src = (WEB / name).read_text(encoding="utf-8")
-        used = {k for k in T_CALL_RE.findall(src) if not k.endswith(".")}
-        assert used <= en, f"{name} references unknown keys: {sorted(used - en)}"
+    for path in scripts():
+        src = path.read_text(encoding="utf-8")
+        used = {k for k in T_CALL_RE.findall(src) + ATTR_RE.findall(src) if not k.endswith(".")}
+        assert used <= en, f"{path.name} references unknown keys: {sorted(used - en)}"
 
 
 def test_every_simulation_step_kind_has_a_text():

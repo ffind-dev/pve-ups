@@ -49,6 +49,8 @@ dev = [
     "pytest-asyncio>=0.23",
     "snmpsim>=1.1",          # simulate a UPS SNMP agent for testing
 ]
+# Browser tests (tests/ui). Needs a browser once: playwright install chromium
+ui = ["playwright>=1.49"]
 
 [project.urls]
 Homepage = "https://github.com/ffind-dev/pve-ups"
@@ -65,6 +67,7 @@ build-backend = "setuptools.build_meta"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["ui: browser tests in tests/ui (skipped without Playwright)"]
 
 [tool.setuptools]
 packages = ["app"]
@@ -73,4 +76,4 @@ packages = ["app"]
 version = { attr = "app.__version__" }
 
 [tool.setuptools.package-data]
-app = ["web/*", "web/i18n/*"]
+app = ["web/*", "web/i18n/*", "web/fonts/*"]

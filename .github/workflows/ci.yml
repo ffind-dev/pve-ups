@@ -17,3 +17,19 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Test
         run: pytest -q
+
+  # The settings page against the real server, in a real browser. Without Playwright the
+  # job above skips these tests.
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e ".[dev,ui]"
+      - name: Browser
+        run: playwright install --with-deps chromium
+      - name: Test
+        run: pytest -q tests/ui
