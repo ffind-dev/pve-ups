@@ -1,0 +1,39 @@
+name: Online manual
+
+# https://ffind-dev.github.io/pve-ups/ - the two manuals of the appliance, unchanged.
+# On a release tag, not on every push: otherwise the page would describe what nobody can
+# install yet. "Run workflow" publishes a correction in between.
+# Once, in the repository settings: Pages -> Source "GitHub Actions", and
+# Environments -> github-pages -> allow tags "v*" (the default is main only).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect the files
+        run: |
+          mkdir _site
+          cp -r .github/pages/index.html app/web/manual.html app/web/handbuch.html \
+            app/web/favicon.svg app/web/fonts _site/
+
+      - uses: actions/upload-pages-artifact@v5
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

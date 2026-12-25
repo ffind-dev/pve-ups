@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Copyright 2026 Florian Finder -->
+<!-- Entry page of the online manual: on to the manual in the language of the browser, with the
+     chapter from the address. Without JavaScript the two links are the page. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PVE-UPS Manual</title>
+  <meta name="description" content="Manual of PVE-UPS, the UPS shutdown appliance for Proxmox VE.">
+  <link rel="icon" href="favicon.svg">
+  <script>
+    location.replace((/^de\b/i.test(navigator.language) ? "handbuch.html" : "manual.html") + location.hash);
+  </script>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 48px 24px; }
+  </style>
+</head>
+<body>
+  <h1>PVE-UPS</h1>
+  <p><a href="manual.html">Manual in English</a></p>
+  <p lang="de"><a href="handbuch.html" hreflang="de">Handbuch auf Deutsch</a></p>
+</body>
+</html>

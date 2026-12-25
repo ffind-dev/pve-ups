@@ -10,6 +10,12 @@ reads it dynamically. On every release: bump `__version__` **and** add a section
 
 ## [Unreleased]
 
+### Added
+- The manual is also [online](https://ffind-dev.github.io/pve-ups/): the same two files the
+  appliance brings along, published with every release. The built-in one stays, it works
+  without internet and always matches the installed version.
+- Both manuals link to the other language and open it at the same place.
+
 ## [4.8.0] - 2026-12-22
 
 A release about the web interface. The shutdown logic and the polling are the same as in 4.7.0;

@@ -15,6 +15,7 @@
   <a href="#connecting-the-targets">Connecting the targets</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
+  <a href="https://ffind-dev.github.io/pve-ups/manual.html">Manual</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="README.de.md">Deutsch</a>
 </p>
@@ -246,7 +247,8 @@ the machine that runs PVE-UPS always last.
 ## Documentation
 
 The manual is built in: the **?** in the header, in English and German, with a search and a
-reference of all events. It covers every setting, NAS systems as a NUT server, cluster
+reference of all events. The one of the latest release is also
+[online](https://ffind-dev.github.io/pve-ups/manual.html). It covers every setting, NAS systems as a NUT server, cluster
 privileges, Ceph, two rooms and the UPS power-off.
 
 ![Manual: chapters on the left, content in the middle](Screenshots/manual.png)

@@ -79,6 +79,19 @@ def test_the_manuals_bring_everything_along():
         assert not re.findall(r'<link[^>]+rel="stylesheet"', src), name
 
 
+def test_the_online_manual_has_every_file_it_needs():
+    # .github/workflows/pages.yml publishes a handful of files, not the repository.
+    github = WEB.parents[1] / ".github"
+    copied = re.search(r"cp -r (.+?) _site/", (github / "workflows/pages.yml").read_text("utf-8"), re.S)
+    files = [WEB.parents[1] / f for f in copied[1].replace("\\", " ").split()]
+    assert all(f.exists() for f in files)
+    names = {f.name for f in files}
+    for page in (f for f in files if f.suffix == ".html"):
+        src = page.read_text("utf-8")
+        local = re.findall(r"""(?:href="|src="|url\("?)(?!https?:|data:|#|/")([^"#)]+)""", src)
+        assert local and {p.split("/")[0] for p in local} <= names, page.name
+
+
 def test_every_text_is_used():
     """A text nobody shows is still translated twice and read by whoever looks for one."""
     everything = "\n".join(SOURCES.values())

@@ -15,6 +15,7 @@
   <a href="#ziele-anbinden">Ziele anbinden</a> ·
   <a href="#funktionen">Funktionen</a> ·
   <a href="#screenshots">Screenshots</a> ·
+  <a href="https://ffind-dev.github.io/pve-ups/handbuch.html">Handbuch</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="README.md">English</a>
 </p>
@@ -254,7 +255,8 @@ Maschine mit PVE-UPS immer zuletzt.
 ## Dokumentation
 
 Das Handbuch ist eingebaut: das **?** in der Kopfleiste, auf Deutsch und Englisch, mit Suche und
-einer Liste aller Ereignisse. Es behandelt jede Einstellung, NAS-Systeme als NUT-Server, die
+einer Liste aller Ereignisse. Das zum neuesten Release steht auch
+[online](https://ffind-dev.github.io/pve-ups/handbuch.html). Es behandelt jede Einstellung, NAS-Systeme als NUT-Server, die
 Rechte für Cluster, Ceph, zwei Räume und das Abschalten der USV.
 
 ![Handbuch: Kapitel links, Inhalt in der Mitte](Screenshots/manual.png)
